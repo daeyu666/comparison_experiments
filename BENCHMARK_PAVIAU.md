@@ -75,3 +75,33 @@ python benchmark_paviau.py --device cuda:0 --emr_width 128 \
 默认单线程、预热 1 次、测量 3 次。使用 `--warmup`、`--repeats`、
 `--classical_warmup`、`--classical_repeats` 和 `--cpu_threads` 可调整。
 论文中标注传统方法在 CPU 求解，神经方法按表中记录的设备报告。
+
+### 仅重测终端校正后的 Ours
+
+先更新两份仓库，再在 comparison_experiments 运行：
+
+```bash
+python benchmark_paviau.py \
+  --methods ours \
+  --no_checkpoints \
+  --diffusion_output terminal_correction \
+  --device cuda:0 \
+  --warmup 3 --repeats 20 \
+  --output_dir outputs/benchmark_paviau_initialized \
+  --keep_other_results
+```
+
+该命令沿用原始初始化模型的复杂度实验，只重新测量 Ours，保留其他方法已有的汇总行。
+data_root、seed、设备及预热/重复次数应沿用原测量设置；自定义过输出目录时使用原目录。
+`--diffusion_output` 可直接传给任意仓库的 benchmark 入口，不必放进 `--ours_args`；
+其他架构参数仍可通过最后的 `--ours_args` 传入。顶层与 ours_args 中的模式冲突会报错。
+
+测量的完整回调实际执行 CDRDI → diffusion → terminal correction → 重算物理残差 → HPGC，
+包括校正需要的额外终端算子计算。参数量不变；FLOPs 与延迟重新测量，不能沿用旧输出的值。
+FLOPs 仍采用本文档中的可计密集运算口径，未计插值等算子继续记录在 flops_uncounted_ops。
+summary.csv 新增 diffusion_output 列，Ours 日志打印实际使用的模式。
+
+如果需要用真实权重测试，去掉 `--no_checkpoints`，使用对应的原权重结果目录。
+未指定 refiner_checkpoint 时调用 S2Diff-MH 的统一命名规则查找校正版（文件名带
+`_terminal_correction`）；显式指定时必须给对应模式的 Refiner，原有模式一致性检查保持启用。
+缺少原汇总表时去掉 `--keep_other_results`，即可创建只含 Ours 的新结果表。

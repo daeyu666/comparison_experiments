@@ -28,7 +28,7 @@ FIELDS = (
     "method", "dataset", "status", "weight_source", "checkpoint_stage", "parameters", "params_M",
     "flops", "FLOPs_G", "flops_status", "latency_ms_median", "latency_ms_mean",
     "latency_ms_std", "device", "hardware", "cpu_threads", "precision", "warmup", "repeats", "seed",
-    "input_sha256", "diffusion_steps", "geometry_steps", "ode_steps", "backbone_width",
+    "input_sha256", "diffusion_output", "diffusion_steps", "geometry_steps", "ode_steps", "backbone_width",
     "checkpoint", "flops_uncounted_ops", "error",
 )
 
@@ -357,6 +357,8 @@ def parse_args(argv=None):
     p.add_argument("--emr_width", type=validate_hidden_channels)
     p.add_argument("--checkpoint", action="append", default=[], metavar="METHOD=PATH")
     p.add_argument("--model_stage", action="append", default=[], metavar="METHOD=registered|mixed")
+    p.add_argument("--diffusion_output", choices=("state", "terminal_correction"),
+                   help="Ours output mode; other methods are unaffected")
     p.add_argument("--no_checkpoints", action="store_true",
                    help="Benchmark initialized models with the standard PaviaU architecture")
     p.add_argument("--dry_run", action="store_true")
@@ -483,6 +485,8 @@ def main(argv=None):
                     source = resolve_checkpoint(method, stage, checkpoints.get(method), args.emr_width)
                 except ValueError as exc:
                     source = str(exc)
+            if method == "ours" and args.diffusion_output is not None:
+                source = f"{source}, diffusion_output={args.diffusion_output}"
             print(f"PLAN {method:<13} {stage:<10} {source}", flush=True)
         return 0
 
@@ -502,6 +506,8 @@ def main(argv=None):
             row = dict(method=method, dataset="PaviaU", weight_source=weight_source,
                        checkpoint_stage=stage if weight_source == "checkpoint" else "",
                        input_sha256=pair_sha, seed=args.seed)
+            if method == "ours" and args.diffusion_output is not None:
+                row["diffusion_output"] = args.diffusion_output
             result = Path(directory) / f"{method}.json"
             workdir = args.s2diff_root if method == "ours" else ROOT
             worker = workdir / Path(__file__).name
@@ -517,6 +523,8 @@ def main(argv=None):
                     if not worker.is_file():
                         raise FileNotFoundError(f"Missing {worker}. Update the S2Diff-MH checkout "
                                                 "or point --s2diff_root at the updated checkout.")
+                    if args.diffusion_output is not None:
+                        command += ["--diffusion_output", args.diffusion_output]
                     command += ["--_runner", str(Path(__file__).resolve()), "--ours_args", *args.ours_args]
                 else:
                     command += ["--methods", method, "--data_root", str(args.data_root),
