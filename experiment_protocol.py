@@ -1,7 +1,7 @@
 """Frozen two-stage comparison protocol and model adapter registry.
 
 User-facing entry points are root-level train.py and test.py. Model/data settings
-remain centralized; EMR-Diff and PSRF V3 allow a logged batch-size override
+remain centralized; EMR-Diff and PSRF V3/V4 allow a logged batch-size override
 to adapt memory use to the server, without automatically scaling learning rate.
 """
 from __future__ import annotations
@@ -23,8 +23,9 @@ REGISTERED_NEURAL_OPTIMIZERS = {
     "ESFS": (1e-4, 0.0, (100, 150, 175, 190, 195)),
 }
 PSRF_V3 = "PSRF-DiffNet-V3"
+PSRF_V4 = "PSRF-DiffNet-V4"
 PSRF_VARIANTS = ("dense", "pca", "beta002", "noclip", "overlap")
-REGISTERED_ONLY_METHODS = frozenset(("CNMF", "HySure", PSRF_V3, *REGISTERED_NEURAL_OPTIMIZERS))
+REGISTERED_ONLY_METHODS = frozenset(("CNMF", "HySure", PSRF_V3, PSRF_V4, *REGISTERED_NEURAL_OPTIMIZERS))
 
 # Synthetic x4 comparison protocol; EMR training batch may be overridden.
 IMAGE_SIZE = 128
@@ -164,6 +165,12 @@ _ADAPTERS = {
         real_train="",
         real_infer="",
     ),
+    "psrf-diffnet-v4": ModelAdapter(
+        canonical=PSRF_V4, folder="PSRF-DiffNet-V4/paper_b8",
+        registered_train="comparison/PSRF-DiffNet-V2/train.py",
+        mixed_train="", test_script="comparison/PSRF-DiffNet-V2/test_hsi_deformed.py",
+        real_train="", real_infer="", psrf_variant="paper", psrf_batch=8,
+    ),
     "psrf-diffnet-v3": ModelAdapter(
         canonical=PSRF_V3, folder="PSRF-DiffNet-V3/dense_b4",
         registered_train="comparison/PSRF-DiffNet-V2/train.py",
@@ -243,6 +250,8 @@ _ALIASES = {
     "sarfm": "sa-rfm",
     "safm": "sa-rfm",
     "sa_rfm": "sa-rfm",
+    "psrf-v4": "psrf-diffnet-v4",
+    "psrfv4": "psrf-diffnet-v4",
     "psrf-v3": "psrf-diffnet-v3",
     "psrfv3": "psrf-diffnet-v3",
     "psrf-diffnet-v2": "psrf-diffnet",
@@ -273,7 +282,20 @@ def resolve_model(name: str) -> ModelAdapter:
     return _ADAPTERS[key]
 
 
+def psrf_method(variant):
+    if variant == "paper":
+        return PSRF_V4
+    return PSRF_V3 if variant else "PSRF-DiffNet"
+
+
 def psrf_run(adapter, variant=None, batch=None):
+    if adapter.canonical == PSRF_V4:
+        if variant is not None:
+            raise ValueError("PSRF-V4 uses the paper architecture directly")
+        batch = adapter.psrf_batch if batch is None else batch
+        if batch < 1:
+            raise ValueError("Batch size must be positive")
+        return replace(adapter, folder=f"{PSRF_V4}/paper_b{batch}", psrf_batch=batch)
     if adapter.canonical != PSRF_V3:
         if variant is not None:
             raise ValueError("--psrf_variant requires PSRF-V3")
@@ -326,7 +348,7 @@ def _shared_geometry_args():
 
 
 def training_batch_size(adapter: ModelAdapter, override=None, *, real=False):
-    if adapter.canonical == PSRF_V3 and not real:
+    if adapter.canonical in (PSRF_V3, PSRF_V4) and not real:
         return psrf_run(adapter, batch=override).psrf_batch
     if override is not None:
         if adapter.canonical != "EMR-Diff":
@@ -374,7 +396,7 @@ def build_train_command(adapter: ModelAdapter, dataset: str, mode: str, device: 
         raise ValueError(f"Unsupported mode={mode!r}")
     if adapter.canonical in ("CNMF", "HySure"):
         raise NotImplementedError(f"{adapter.canonical} has no dataset pretraining. Run test.py --model {adapter.canonical} --dataset {dataset} --mode registered")
-    if adapter.canonical == PSRF_V3:
+    if adapter.canonical in (PSRF_V3, PSRF_V4):
         adapter = psrf_run(adapter, batch=batch_size)
     if adapter.canonical in REGISTERED_ONLY_METHODS and mode != "registered":
         raise ValueError(f"{adapter.canonical} is Registered-only; mixed training is disabled")
@@ -452,7 +474,7 @@ def build_train_command(adapter: ModelAdapter, dataset: str, mode: str, device: 
     # 1e-4 with no weight decay in its released training entry point.
     if adapter.canonical in REGISTERED_NEURAL_OPTIMIZERS:
         optimizer_lr, optimizer_weight_decay, _ = REGISTERED_NEURAL_OPTIMIZERS[adapter.canonical]
-    elif adapter.canonical in ("PSRF-DiffNet", PSRF_V3):
+    elif adapter.canonical in ("PSRF-DiffNet", PSRF_V3, PSRF_V4):
         optimizer_lr, optimizer_weight_decay = 1e-4, 0.0
     elif adapter.canonical == "PMI-RFCoNet":
         optimizer_lr, optimizer_weight_decay = (1e-3 if lr_override is None else lr_override), 0.0
@@ -506,7 +528,7 @@ def build_train_command(adapter: ModelAdapter, dataset: str, mode: str, device: 
                 "--eval_seed", str(EVAL_SEED),
                 "--output_dir", str(output_dir(adapter, dataset, mode).relative_to(ROOT)),
             ]
-        if adapter.canonical == PSRF_V3:
+        if adapter.canonical in (PSRF_V3, PSRF_V4):
             common += ["--psrf_variant", adapter.psrf_variant, "--eval_seed", str(EVAL_SEED),
                        "--grad_clip", "0" if adapter.psrf_variant == "noclip" else "1"]
         cmd += common
@@ -627,7 +649,7 @@ def build_test_command(adapter: ModelAdapter, dataset: str, mode: str, device: s
             "--test_mode", "registered_only", "--eval_seed", str(eval_seed),
             "--max_samples", str(max_samples), "--output_json", str(target),
             *(["--psrf_variant", adapter.psrf_variant, "--training_batch", str(adapter.psrf_batch)]
-              if adapter.canonical == PSRF_V3 else []),
+              if adapter.canonical in (PSRF_V3, PSRF_V4) else []),
         ]
     output = Path(output_override) / "legacy_test.json" if output_override else (
         ROOT / "comparison" / adapter.folder / "outputs" / "unified_two_stage"
@@ -868,8 +890,8 @@ def real_protocol_summary(adapter=None, batch_size=None, *, hidden_channels=None
 
 
 def protocol_summary(adapter=None, batch_size=None, *, epochs=None, mode=None, hidden_channels=None, lr_override=None, grad_clip_override=None) -> str:
-    if adapter and adapter.canonical == PSRF_V3:
-        return (f"Registered x4, physical MTF={MTF_NYQUIST}, PSRF V3 {adapter.psrf_variant}, "
+    if adapter and adapter.canonical in (PSRF_V3, PSRF_V4):
+        return (f"Registered x4, physical MTF={MTF_NYQUIST}, {adapter.canonical} {adapter.psrf_variant}, "
                 f"Adam lr=0.0001, L1, batch={training_batch_size(adapter, batch_size)}, "
                 f"epochs={epochs or REGISTERED_EPOCHS}, DDPM 2000")
     if adapter and adapter.canonical == "IR&ArF":

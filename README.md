@@ -49,6 +49,34 @@ PaviaU / Houston13 / Chikusei / CAVE / Botswana / Augsburg
 `experiment_protocol.py`。新对比方法接入时只需要增加一次模型适配注册，
 之后训练和测试仍使用上述根命令。
 
+### PSRF V4 配准实验（按论文结构复现）
+
+[psrf_v4.py](comparison/PSRF-DiffNet-V2/psrf_v4.py) 依据 Qu 等的
+[PSRF-DiffNet 论文](https://doi.org/10.1109/TGRS.2025.3564055) 图 2(c)、图 3 与式（9）至（27）实现。
+仅支持 Registered。使用新权重从头训练，保留原有 `PSRF` 和 `PSRF-V3` 入口。
+
+- CRN 以 MSI 作查询、HSI 作键，从注意力矩阵回归仿射参数。
+- FRFB 中的两路输入分别通过同一个 AFR，各自在 MSI 的 3×3 邻域匹配。配准后的 HSI 传入下一步，扩散分支按 DDPM 后验更新。只缓存固定的 MSI 条件。
+- S²CF 将配准后的两路结果拼接，经 3×3 卷积、残差块和两层线性映射增强光谱特征。空间分支按式（23）计算 Sobel 权重，再通过引导滤波和两个残差块重建。没有额外的输出校正网络。
+
+```bash
+python train.py --model PSRF-V4 --dataset PaviaU --mode registered --device cuda:0
+# 中断后续训
+python train.py --model PSRF-V4 --dataset PaviaU --mode registered --device cuda:0 --resume auto
+# 用验证集最佳权重独立测试
+python test.py --model PSRF-V4 --dataset PaviaU --mode registered --device cuda:0
+```
+
+默认 batch 8、Adam 1e-4、L1、2000 步。若改用 `--batch_size 4`，续训和测试时也要带同一参数。
+各批量的运行目录独立，默认在 `comparison/PSRF-DiffNet-V4/paper_b8/`。
+以 `logs/physical/PaviaU/validation_history.csv` 的 `reg_PSNR` 比较验证结果。
+
+复现边界：沿用仓库 PaviaU 的划分、退化、最多 800 epoch 和梯度裁剪 1，与论文的 10 万次更新不同。
+为避免首步后验分母为零，β 从 1e-4 线性增至 0.02。
+局部匹配前向取最大值，反向用 softmax 近似梯度。投影维度、反向采样方式和引导滤波内部实现属于复现选择，
+其中引导滤波沿用公开代码的可学习实现和 V3 的确定性 PCA。逐步重采样可能累积错位，需用完整采样验证。
+不能将该配置的结果标作原论文报告值。
+
 ### PSRF V3 配准实验
 
 使用独立名称 `PSRF-V3`，现阶段仅支持 Registered。`PSRF` 仍指向 V2。

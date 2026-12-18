@@ -26,7 +26,7 @@ if str(ROOT) not in sys.path:
 if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
 
-from experiment_protocol import PSRF_VARIANTS, PSRF_V3
+from experiment_protocol import PSRF_VARIANTS, psrf_method
 from common import (  # noqa: E402
     add_data_args,
     add_geometry_args,
@@ -54,7 +54,7 @@ def parser(stage: str = "registered"):
     p = argparse.ArgumentParser(description=__doc__)
     add_data_args(p)
     add_geometry_args(p)
-    p.add_argument("--psrf_variant", choices=PSRF_VARIANTS)
+    p.add_argument("--psrf_variant", choices=(*PSRF_VARIANTS, "paper"))
     p.set_defaults(stage=stage)
     # Kept for compatibility with the root unified launcher. The stage selector
     # controls whether the observation is registered or geometrically deformed.
@@ -102,7 +102,7 @@ def _restore_rng(state, geometry_gen):
 
 def checkpoint_payload(model, optimizer, epoch, best, bad, args, geometry_gen):
     return {
-        "method": PSRF_V3 if getattr(args, "psrf_variant", None) else "PSRF-DiffNet",
+        "method": psrf_method(getattr(args, "psrf_variant", None)),
         "architecture_id": getattr(model, "architecture_id", ARCHITECTURE_ID),
         "hsi_channels": model.in_ch_hsi,
         "msi_channels": model.in_ch_msi,
@@ -127,8 +127,8 @@ def load_checkpoint(path, model, args, *, expected_stage, optimizer=None):
     if not path.is_file():
         raise FileNotFoundError(f"PSRF-DiffNet checkpoint not found: {path}")
     state = torch.load(path, map_location=next(model.parameters()).device, weights_only=False)
-    v3 = getattr(args, "psrf_variant", None)
-    if state.get("method") != (PSRF_V3 if v3 else "PSRF-DiffNet"):
+    variant = getattr(args, "psrf_variant", None)
+    if state.get("method") != psrf_method(variant):
         raise ValueError("Checkpoint is not a PSRF-DiffNet checkpoint")
     if state.get("architecture_id") != getattr(model, "architecture_id", ARCHITECTURE_ID):
         raise ValueError(
@@ -151,10 +151,10 @@ def load_checkpoint(path, model, args, *, expected_stage, optimizer=None):
     if fingerprint is not None and state.get("sensor_fingerprint") != fingerprint:
         raise ValueError("Checkpoint sensor SRF fingerprint does not match the current dataset protocol")
     recorded = state.get("args", {})
-    if v3:
+    if variant:
         batch = getattr(args, "training_batch", None) or args.batch_size
-        if recorded.get("batch_size") != batch or recorded.get("psrf_variant") != v3:
-            raise ValueError("PSRF V3 batch or variant mismatch")
+        if recorded.get("batch_size") != batch or recorded.get("psrf_variant") != variant:
+            raise ValueError("PSRF batch or variant mismatch")
         if optimizer is not None:
             for key in ("eval_seed", "grad_clip", "early_stop_min_delta"):
                 if recorded.get(key) != getattr(args, key):
@@ -223,7 +223,7 @@ def main(stage: str = "registered"):
     args.stage = stage
     if args.psrf_variant:
         if stage != "registered" or not args.checkpoint_dir or not args.log_dir:
-            raise ValueError("Use the root PSRF-V3 registered launcher with isolated run paths")
+            raise ValueError("Use the root PSRF-V3/V4 registered launcher with isolated run paths")
         args.grad_clip = 0.0 if args.psrf_variant == "noclip" else 1.0
     args.validation_interval = args.validation_interval or DATASET_VALIDATION_INTERVAL[args.dataset]
     if min(args.epochs, args.batch_size, args.validation_interval, args.validation_cases) < 1:
@@ -253,7 +253,7 @@ def main(stage: str = "registered"):
     if args.psrf_variant and not args.resume and any(
         (checkpoint_dir / f).exists() for f in ("best.pth.tar", "last.pth.tar")
     ):
-        raise FileExistsError(f"Existing V3 run in {checkpoint_dir}. Use --resume auto to continue")
+        raise FileExistsError(f"Existing PSRF run in {checkpoint_dir}. Use --resume auto to continue")
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
 
@@ -274,7 +274,7 @@ def main(stage: str = "registered"):
         print(f"Loaded registered PSRF-DiffNet weights; reinitialized Adam: {init_path}")
 
     protocol = {
-        "method": PSRF_V3 if getattr(args, "psrf_variant", None) else "PSRF-DiffNet",
+        "method": psrf_method(getattr(args, "psrf_variant", None)),
         "architecture_id": getattr(model, "architecture_id", ARCHITECTURE_ID),
         "dataset": args.dataset,
         "hsi_channels": model.in_ch_hsi,
@@ -354,7 +354,8 @@ def main(stage: str = "registered"):
         if args.psrf_variant:
             grad_stats = {"mean_grad_norm": grad_sum / len(train_loader),
                           "clip_fraction": clipped / len(train_loader)}
-            print(f"V3_GRAD epoch={epoch+1} {grad_stats}", flush=True)
+            version = "V4" if args.psrf_variant == "paper" else "V3"
+            print(f"{version}_GRAD epoch={epoch+1} {grad_stats}", flush=True)
 
         do_eval = (epoch + 1) % args.validation_interval == 0 or epoch + 1 == args.epochs
         if do_eval:

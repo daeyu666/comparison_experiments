@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
 
-from experiment_protocol import PSRF_VARIANTS, PSRF_V3
+from experiment_protocol import PSRF_VARIANTS, psrf_method
 from common import (  # noqa: E402
     add_data_args,
     add_geometry_args,
@@ -52,7 +52,7 @@ def parser(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     add_data_args(p)
     add_geometry_args(p)
-    p.add_argument("--psrf_variant", choices=PSRF_VARIANTS)
+    p.add_argument("--psrf_variant", choices=(*PSRF_VARIANTS, "paper"))
     p.add_argument("--seed", type=int, default=10)
     p.add_argument("--cases", type=int, default=10)
     p.add_argument("--eval_seed", type=int, default=1234)
@@ -75,7 +75,7 @@ def load_psrf_checkpoint(path, model, args, *, expected_stage):
 def main(argv=None):
     args = parser(argv)
     if args.psrf_variant and (args.test_mode != "registered_only" or not args.checkpoint):
-        raise ValueError("Use the root PSRF-V3 registered test launcher")
+        raise ValueError("Use the root PSRF-V3/V4 registered test launcher")
     if args.test_mode == "registered_and_warp" and args.cases < 1:
         raise ValueError("--cases must be >=1")
     if args.max_samples < 0:
@@ -142,7 +142,7 @@ def main(argv=None):
         return {key: float(np.mean([row[key] for row in rows])) for key in rows[0]}
 
     result = {
-        "method": PSRF_V3 if getattr(args, "psrf_variant", None) else "PSRF-DiffNet",
+        "method": psrf_method(getattr(args, "psrf_variant", None)),
         "architecture_id": getattr(model, "architecture_id", ARCHITECTURE_ID),
         "dataset": args.dataset,
         "stage": stage,
