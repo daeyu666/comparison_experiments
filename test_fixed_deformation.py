@@ -181,7 +181,7 @@ def _pmi_rfconet(args):
 
 
 def _psrf(args):
-    evaluator = _load_evaluator("PSRF-DiffNet")
+    evaluator = _load_evaluator(resolve_model("PSRF").folder)
     cfg = evaluator.build_shared_cfg(args)
     _, _, test_set, info = evaluator.build_datasets(cfg, include_validation=True)
     device = evaluator.resolve_device(args.device)
@@ -194,11 +194,7 @@ def _psrf(args):
     p0 = test_set.degradation_operator.to(device)
 
     def predict(lr_hsi, hr_msi):
-        return evaluator.predict(
-            model, lr_hsi, hr_msi,
-            sample_steps=getattr(args, "sample_steps", 50),
-            patch_size=args.patch_size,
-        )
+        return evaluator.predict(model, lr_hsi, hr_msi)
 
     details = {
         "checkpoint_epoch": state.get("epoch"),
@@ -206,7 +202,8 @@ def _psrf(args):
         "architecture_id": state.get("architecture_id"),
         "hsi_channels": state.get("hsi_channels"),
         "msi_channels": state.get("msi_channels"),
-        "sample_steps": getattr(args, "sample_steps", 50),
+        "sample_steps": model.num_timesteps,
+        "sampler": "DDPM",
         "sensor_fingerprint": state.get("sensor_fingerprint"),
         "registered_probability": state.get("registered_probability"),
     }

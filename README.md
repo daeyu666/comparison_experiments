@@ -49,6 +49,29 @@ PaviaU / Houston13 / Chikusei / CAVE / Botswana / Augsburg
 `experiment_protocol.py`。新对比方法接入时只需要增加一次模型适配注册，
 之后训练和测试仍使用上述根命令。
 
+### PSRF-DiffNet V2
+
+`PSRF`、`PSRF-DiffNet` 和 `PSRF-DiffNet-V2` 均调用
+[修正版](comparison/PSRF-DiffNet-V2/)。在仓库根目录依次执行
+
+```bash
+python train.py --model PSRF --dataset PaviaU --mode registered
+python train.py --model PSRF --dataset PaviaU --mode mixed
+python test.py --model PSRF --dataset PaviaU --mode registered
+python test.py --model PSRF --dataset PaviaU --mode mixed
+```
+
+沿用 synthetic ×4 数据划分、物理退化和指标。训练使用 64×64 HR patch，
+验证和测试将 128×128 输入拆成 4 个不重叠的块。V2 使用 AFR 采样符号 −1、
+线性 β 从 0.0001 到 0.02、x₀ 预测和 L1 损失。每块执行完整 2000 步 DDPM，
+验证和多种子测试耗时会显著增加。混合阶段默认测试为 10 个种子，每个种子每块 10 个形变。
+可用 `python test.py --model PSRF --dataset PaviaU --mode mixed --dry_run` 检查命令。
+
+V2 的权重、日志和结果分别保存在 `comparison/PSRF-DiffNet-V2/` 下的
+`checkpoints`、`logs` 和 `outputs`。旧版保留在 `comparison/PSRF-DiffNet/`，
+权重不兼容。首次训练从 registered 开始，mixed 自动读取第一阶段最佳权重。
+同阶段续训加 `--resume auto`。此入口不包含真实 Augsburg ×3 实验。
+
 ### 主表多随机种子非配准测试（均值 ± 标准差）
 
 使用与 `S2Diff-MH/test_multiseed_deformation.py` 相同的

@@ -27,7 +27,8 @@ comparison/
 │   ├── checkpoints/
 │   ├── logs/
 │   └── outputs/
-├── PSRF-DiffNet/
+├── PSRF-DiffNet/  (legacy)
+├── PSRF-DiffNet-V2/
 │   ├── ... source code ...
 │   ├── checkpoints/
 │   ├── logs/
@@ -217,7 +218,7 @@ comparison/<Method>/outputs/<degradation_mode>/<Dataset>/
 - `UAFL/`：按 CVPR 2026 UAFL 的 SVD 解混、CFDA、SCACA、SCMF 和 abundance residual 重建主线复现；将原 3-band RGB reference 入口动态适配为 IKONOS/WV2 MSI 通道，并以当前 torchvision 的等价 modulated deform-conv 后端替代旧 `mmcv_full` CUDA 执行层。正式两阶段对比遵循统一的 LR-HSI 形变协议；仅 HR-MSI 形变的敏感性曲线属于独立诊断。
 - `HSIFN/`：保留此前复现实验用于追溯。其官方多级 FlowNet / QRNN3D 结构在共享 64x64 train patch 下会逐级压缩到极小空间尺度，registered sanity 长期停留在约 31 dB，不作为当前正式对比结果。
 - `PRFCoAM/`：保留此前复现实验用于追溯。已完成 Torch-2.6/cu124 Mamba 后端兼容，但其官方配准方向为 LR-HSI -> HR-MSI，且共享协议下 registered 基础融合能力明显低于 S2Diff（physical 约 36.9 dB；gaussian-bicubic 最佳约 39.1 dB），不作为当前首选正式对比方法。
-- `PSRF-DiffNet/`：已将 CRN、FRN、互补融合及扩散 x0 预测的活动执行路径对齐官方实现，并接入统一 registered/mixed 训练、checkpoint、主表多 seed 测试和六个 synthetic 数据集。架构对齐后需重新训练，旧 checkpoint 不兼容；当前尚未实现真实世界 Augsburg Wald adapter。
+- `PSRF-DiffNet-V2/` 为 `--model PSRF` 和 `--model PSRF-DiffNet` 的统一入口实现，支持六个 synthetic ×4 数据集、两阶段训练、固定形变和多种子测试。旧实现保留在 `PSRF-DiffNet/`，需要重新训练 V2。详见[运行说明](../README.md#psrf-diffnet-v2)。
 
 ## MoE-PNP adapter
 

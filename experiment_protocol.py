@@ -162,10 +162,10 @@ _ADAPTERS = {
     ),
     "psrf-diffnet": ModelAdapter(
         canonical="PSRF-DiffNet",
-        folder="PSRF-DiffNet",
-        registered_train="comparison/PSRF-DiffNet/train.py",
-        mixed_train="comparison/PSRF-DiffNet/train_hsi_deformed.py",
-        test_script="comparison/PSRF-DiffNet/test_hsi_deformed.py",
+        folder="PSRF-DiffNet-V2",
+        registered_train="comparison/PSRF-DiffNet-V2/train.py",
+        mixed_train="comparison/PSRF-DiffNet-V2/train_hsi_deformed.py",
+        test_script="comparison/PSRF-DiffNet-V2/test_hsi_deformed.py",
         # This adapter targets the shared synthetic x4 protocol. Real-world
         # Augsburg Wald training/inference is not implemented for PSRF-DiffNet.
         real_train="",
@@ -233,6 +233,7 @@ _ALIASES = {
     "sarfm": "sa-rfm",
     "safm": "sa-rfm",
     "sa_rfm": "sa-rfm",
+    "psrf-diffnet-v2": "psrf-diffnet",
     "psrf": "psrf-diffnet",
     "psrf_diffnet": "psrf-diffnet",
     "psrf-diffnet": "psrf-diffnet",
@@ -620,7 +621,7 @@ def build_test_command(adapter: ModelAdapter, dataset: str, mode: str, device: s
         "--data_root", str(data_root),
         "--output_json", str(output),
     ]
-    if adapter.canonical == "PMI-RFCoNet":
+    if adapter.canonical in ("PMI-RFCoNet", "PSRF-DiffNet"):
         cmd += ["--eval_seed", str(eval_seed), "--max_samples", str(max_samples)]
     if adapter.canonical == "EMR-Diff":
         cmd += ["--eval_seed", str(eval_seed)]
