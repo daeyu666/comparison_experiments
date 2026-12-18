@@ -138,11 +138,15 @@ def build_shared_cfg(args) -> TrainConfig:
 def build_model(info, args, device):
     hsi, msi = int(info["n_bands"]), int(info["n_select_bands"])
     backbone = CCFnet(patch_size=args.patch_size, in_ch_hsi=hsi, in_ch_msi=msi, offset_sign=-1.0)
-    model = Diffusion(
-        backbone, patch_size=args.patch_size, scale_factor=args.scale_ratio,
-        in_ch_hsi=hsi, in_ch_msi=msi, timesteps=getattr(args, "n_timestep", 2000),
-        beta_start=1e-4, beta_end=0.02,
-    ).to(device)
+    if getattr(args, "psrf_variant", None):
+        from psrf_v3 import RegisteredDiffusion
+        model = RegisteredDiffusion(backbone, args, hsi, msi).to(device)
+    else:
+        model = Diffusion(
+            backbone, patch_size=args.patch_size, scale_factor=args.scale_ratio,
+            in_ch_hsi=hsi, in_ch_msi=msi, timesteps=getattr(args, "n_timestep", 2000),
+            beta_start=1e-4, beta_end=0.02,
+        ).to(device)
     model.sensor_fingerprint = hashlib.sha256(
         require_srf_weights(info).detach().cpu().numpy().tobytes()
     ).hexdigest()
@@ -151,5 +155,5 @@ def build_model(info, args, device):
 
 def predict(model, lr_hsi, hr_msi):
     model.eval()
-    # Keep the shared benchmark's non-overlapping 64px tiles.
-    return infer_scene_tiled(model, hr_msi, lr_hsi, model.patch_size, model.scale_factor, overlap=0)
+    return infer_scene_tiled(model, hr_msi, lr_hsi, model.patch_size, model.scale_factor,
+                             overlap=getattr(model, "overlap", 0))

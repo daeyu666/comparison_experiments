@@ -49,6 +49,51 @@ PaviaU / Houston13 / Chikusei / CAVE / Botswana / Augsburg
 `experiment_protocol.py`。新对比方法接入时只需要增加一次模型适配注册，
 之后训练和测试仍使用上述根命令。
 
+### PSRF V3 配准实验
+
+使用独立名称 `PSRF-V3`，现阶段仅支持 Registered。`PSRF` 仍指向 V2。
+V3 与 V2 共用训练和测试入口，新增实现见 [psrf_v3.py](comparison/PSRF-DiffNet-V2/psrf_v3.py)。
+
+先在 PaviaU 验证集检查 `reg_PSNR`，约 40 dB 是实验目标。选定配置后再进行独立测试。
+根目录命令如下。
+
+```bash
+python train.py --model PSRF-V3 --dataset PaviaU --mode registered
+# 中途停止后续训
+python train.py --model PSRF-V3 --dataset PaviaU --mode registered --resume auto
+# 评测已选定的验证集最佳权重
+python test.py --model PSRF-V3 --dataset PaviaU --mode registered
+```
+
+默认 `--psrf_variant dense --batch_size 4`，使用 Adam、学习率 1e-4、L1、梯度裁剪 1、
+64×64 训练块、步幅 32、800 轮，每 20 轮验证一次。验证和测试使用 128×128 图像、
+完整 2000 步 DDPM，默认 β 终值 0.02。其余数据划分、物理退化、指标沿用统一协议。
+PCA 对中心化后的 MSI 特征协方差做特征分解，以绝对值最大的载荷为正来固定方向，
+再按原投影形式生成引导图。扩散噪声仍由种子控制。
+
+| --psrf_variant | 设置 |
+| --- | --- |
+| pca | 保留 V2 的固定逐通道滤波，单独观察 PCA 修改 |
+| dense | 在 pca 基础上恢复作者实现的可训练全通道 3×3 滤波，初始权重全 1 |
+| noclip | dense 关闭梯度裁剪 |
+| beta002 | dense 改用 β 终值 0.002，同时用加噪的双三次上采样 LR-HSI 初始化终态 |
+| overlap | dense 在验证和测试时启用 32 像素重叠与 Hann 加权 |
+
+若需要归因，按 V2 batch 1 → pca batch 1 → dense batch 1 → dense batch 4 顺序比较。
+同轮数下不同 batch 的优化步数不同。beta002 联合改变噪声调度与初始化，应作为组合对照。
+每组独立从头训练。对照命令示例：
+
+```bash
+python train.py --model PSRF-V3 --dataset PaviaU --mode registered --psrf_variant pca --batch_size 1
+python train.py --model PSRF-V3 --dataset PaviaU --mode registered --psrf_variant dense --batch_size 1
+```
+
+训练、续训和测试请传相同的变体与批量参数。测试中的 `--batch_size` 用于定位训练权重，
+实际逐图推理。默认路径位于 `comparison/PSRF-DiffNet-V3/dense_b4/`，
+对应 `logs/physical/PaviaU/validation_history.csv` 和 `checkpoints/physical/PaviaU/best.pth.tar`。
+日志中 `mean_grad_norm` 与 `clip_fraction` 为该轮裁剪前的平均梯度范数与触发裁剪的批次比例。
+使用 `--epochs` 时指定包含已完成轮次的总轮数，使用 `--dry_run` 可核对实际路径。
+
 ### PSRF-DiffNet V2
 
 `PSRF`、`PSRF-DiffNet` 和 `PSRF-DiffNet-V2` 均调用

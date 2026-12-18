@@ -26,6 +26,7 @@ if str(ROOT) not in sys.path:
 if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
 
+from experiment_protocol import PSRF_VARIANTS, PSRF_V3
 from common import (  # noqa: E402
     add_data_args,
     add_geometry_args,
@@ -53,6 +54,7 @@ def parser(stage: str = "registered"):
     p = argparse.ArgumentParser(description=__doc__)
     add_data_args(p)
     add_geometry_args(p)
+    p.add_argument("--psrf_variant", choices=PSRF_VARIANTS)
     p.set_defaults(stage=stage)
     # Kept for compatibility with the root unified launcher. The stage selector
     # controls whether the observation is registered or geometrically deformed.
@@ -100,8 +102,8 @@ def _restore_rng(state, geometry_gen):
 
 def checkpoint_payload(model, optimizer, epoch, best, bad, args, geometry_gen):
     return {
-        "method": "PSRF-DiffNet",
-        "architecture_id": ARCHITECTURE_ID,
+        "method": PSRF_V3 if getattr(args, "psrf_variant", None) else "PSRF-DiffNet",
+        "architecture_id": getattr(model, "architecture_id", ARCHITECTURE_ID),
         "hsi_channels": model.in_ch_hsi,
         "msi_channels": model.in_ch_msi,
         "patch_size": model.patch_size,
@@ -125,12 +127,12 @@ def load_checkpoint(path, model, args, *, expected_stage, optimizer=None):
     if not path.is_file():
         raise FileNotFoundError(f"PSRF-DiffNet checkpoint not found: {path}")
     state = torch.load(path, map_location=next(model.parameters()).device, weights_only=False)
-    if state.get("method") != "PSRF-DiffNet":
+    v3 = getattr(args, "psrf_variant", None)
+    if state.get("method") != (PSRF_V3 if v3 else "PSRF-DiffNet"):
         raise ValueError("Checkpoint is not a PSRF-DiffNet checkpoint")
-    if state.get("architecture_id") != ARCHITECTURE_ID:
+    if state.get("architecture_id") != getattr(model, "architecture_id", ARCHITECTURE_ID):
         raise ValueError(
-            "Checkpoint architecture is stale/incompatible; retrain after the "
-            "PSRF-DiffNet V2 update."
+            "Checkpoint architecture or PSRF variant mismatch"
         )
     if state.get("training_stage") != expected_stage:
         raise ValueError(
@@ -149,6 +151,14 @@ def load_checkpoint(path, model, args, *, expected_stage, optimizer=None):
     if fingerprint is not None and state.get("sensor_fingerprint") != fingerprint:
         raise ValueError("Checkpoint sensor SRF fingerprint does not match the current dataset protocol")
     recorded = state.get("args", {})
+    if v3:
+        batch = getattr(args, "training_batch", None) or args.batch_size
+        if recorded.get("batch_size") != batch or recorded.get("psrf_variant") != v3:
+            raise ValueError("PSRF V3 batch or variant mismatch")
+        if optimizer is not None:
+            for key in ("eval_seed", "grad_clip", "early_stop_min_delta"):
+                if recorded.get(key) != getattr(args, key):
+                    raise ValueError(f"Resume schedule mismatch for {key}")
     for key in (
         "dataset", "image_size", "patch_size", "stride", "scale_ratio",
         "degradation_mode", "mtf_nyquist", "psf_truncate",
@@ -211,6 +221,10 @@ def main(stage: str = "registered"):
         raise ValueError(f"Unsupported PSRF stage: {stage}")
     args = parser(stage).parse_args()
     args.stage = stage
+    if args.psrf_variant:
+        if stage != "registered" or not args.checkpoint_dir or not args.log_dir:
+            raise ValueError("Use the root PSRF-V3 registered launcher with isolated run paths")
+        args.grad_clip = 0.0 if args.psrf_variant == "noclip" else 1.0
     args.validation_interval = args.validation_interval or DATASET_VALIDATION_INTERVAL[args.dataset]
     if min(args.epochs, args.batch_size, args.validation_interval, args.validation_cases) < 1:
         raise ValueError("Epochs, batch size, validation interval/cases must be positive")
@@ -236,6 +250,10 @@ def main(stage: str = "registered"):
     family = "physical" if stage == "registered" else "hsi_warp_final"
     checkpoint_dir = Path(args.checkpoint_dir) if args.checkpoint_dir else THIS_DIR / "checkpoints" / family / args.dataset
     log_dir = Path(args.log_dir) if args.log_dir else THIS_DIR / "logs" / family / args.dataset
+    if args.psrf_variant and not args.resume and any(
+        (checkpoint_dir / f).exists() for f in ("best.pth.tar", "last.pth.tar")
+    ):
+        raise FileExistsError(f"Existing V3 run in {checkpoint_dir}. Use --resume auto to continue")
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
 
@@ -248,6 +266,7 @@ def main(stage: str = "registered"):
         best_psnr = float(state["best_psnr"])
         bad_validations = int(state.get("bad_validations", 0))
         _restore_rng(state["rng"], geometry_gen)
+        del state
     elif stage == "mixed":
         init_path = args.init_checkpoint or str(THIS_DIR / "checkpoints" / "physical" / args.dataset / "best.pth.tar")
         state = load_checkpoint(init_path, model, args, expected_stage="registered")
@@ -255,8 +274,8 @@ def main(stage: str = "registered"):
         print(f"Loaded registered PSRF-DiffNet weights; reinitialized Adam: {init_path}")
 
     protocol = {
-        "method": "PSRF-DiffNet",
-        "architecture_id": ARCHITECTURE_ID,
+        "method": PSRF_V3 if getattr(args, "psrf_variant", None) else "PSRF-DiffNet",
+        "architecture_id": getattr(model, "architecture_id", ARCHITECTURE_ID),
         "dataset": args.dataset,
         "hsi_channels": model.in_ch_hsi,
         "msi_channels": model.in_ch_msi,
@@ -276,6 +295,10 @@ def main(stage: str = "registered"):
         "registered_probability": 1.0 if stage == "registered" else args.registered_probability,
         "arguments": vars(args),
     }
+    if args.psrf_variant:
+        protocol.update(beta_end=float(model.betas[-1]), tile_overlap=model.overlap,
+                        terminal="noised_bicubic" if model.warm_terminal else "gaussian",
+                        pca="covariance_eigh", dense_box=args.psrf_variant != "pca")
     (checkpoint_dir / "run_protocol.txt").write_text(json.dumps(protocol, indent=2), encoding="utf-8")
     print(json.dumps(protocol, indent=2), flush=True)
 
@@ -287,6 +310,7 @@ def main(stage: str = "registered"):
     for epoch in range(start_epoch, args.epochs):
         model.train()
         loss_sum, count, identities = 0.0, 0, 0
+        grad_sum, clipped = 0.0, 0
         progress = tqdm(
             train_loader, desc=f"PSRF-DiffNet {stage} {epoch + 1}/{args.epochs}",
             dynamic_ncols=True, mininterval=1.0,
@@ -303,7 +327,13 @@ def main(stage: str = "registered"):
             if not bool(torch.isfinite(loss)):
                 raise FloatingPointError(f"PSRF-DiffNet nonfinite loss at epoch {epoch + 1}")
             loss.backward()
-            if args.grad_clip > 0:
+            if args.psrf_variant:
+                norm = torch.nn.utils.clip_grad_norm_(
+                    model.parameters(), args.grad_clip or float("inf"), error_if_nonfinite=True
+                ).item()
+                grad_sum += norm
+                clipped += int(args.grad_clip > 0 and norm > args.grad_clip)
+            elif args.grad_clip > 0:
                 torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
             optimizer.step()
             bs = int(gt.shape[0])
@@ -320,6 +350,11 @@ def main(stage: str = "registered"):
         identity_fraction = identities / max(count, 1)
         print(f"PSRF-DiffNet {stage} {epoch + 1}/{args.epochs} "
               f"loss={mean_loss:.6f} identity={identity_fraction:.3f}", flush=True)
+
+        if args.psrf_variant:
+            grad_stats = {"mean_grad_norm": grad_sum / len(train_loader),
+                          "clip_fraction": clipped / len(train_loader)}
+            print(f"V3_GRAD epoch={epoch+1} {grad_stats}", flush=True)
 
         do_eval = (epoch + 1) % args.validation_interval == 0 or epoch + 1 == args.epochs
         if do_eval:
@@ -340,6 +375,8 @@ def main(stage: str = "registered"):
                 "monitored_PSNR": score,
                 "best_PSNR": best_psnr,
             }
+            if args.psrf_variant:
+                row.update(grad_stats)
             with history.open("a", newline="", encoding="utf-8") as handle:
                 writer = csv.DictWriter(handle, fieldnames=list(row))
                 if handle.tell() == 0:
