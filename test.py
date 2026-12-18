@@ -9,7 +9,7 @@ from comparison.NonRegSRNet.options import add_fit_args
 from comparison.traditional.options import add_classical_args, DEFAULTS as CLASSICAL_DEFAULTS
 
 from experiment_protocol import (
-    PSRF_VARIANTS, PSRF_REGISTERED, psrf_run,
+    PSRF_VARIANTS, PSRF_REGISTERED, PSRF_HIF, psrf_run,
     DATASETS, MODES, REGISTERED_ONLY_METHODS, ROOT, TEST_GEOMETRY_SEEDS, build_test_command, protocol_summary, resolve_model,
 )
 
@@ -44,7 +44,7 @@ def parse_args(argv=None):
     if args.mode == "registered" or args.legacy_single_seed:
         if args.resume_output or args.overwrite_output:
             p.error("resume_output/overwrite_output apply only to the mixed multiseed test")
-        if args.max_samples and resolve_model(args.model).canonical not in REGISTERED_ONLY_METHODS:
+        if args.max_samples and resolve_model(args.model).canonical not in REGISTERED_ONLY_METHODS | {PSRF_HIF}:
             p.error("max_samples requires a registered-only adapter or a mixed multiseed test")
     return args
 
@@ -69,7 +69,7 @@ def main(argv=None):
     if adapter.canonical == "NonRegSRNet":
         print("PROTOCOL NonRegSRNet: fresh self-supervised fit per observation pair; GT used only for scoring")
     else:
-        print(f"PROTOCOL {protocol_summary(adapter, hidden_channels=args.hidden_channels)}")
+        print(f"PROTOCOL {protocol_summary(adapter, mode=args.mode, hidden_channels=args.hidden_channels)}")
     if args.mode == "mixed" and not args.legacy_single_seed:
         print(f"MAIN_TABLE_TEST geometry_seeds={args.geometry_seeds} cases_per_patch_per_seed={args.cases}; Registered once; Warp mean+/-sample_std over seed means")
     print("COMMAND " + shlex.join(cmd))

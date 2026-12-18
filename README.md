@@ -49,7 +49,7 @@ PaviaU / Houston13 / Chikusei / CAVE / Botswana / Augsburg
 `experiment_protocol.py`。新对比方法接入时只需要增加一次模型适配注册，
 之后训练和测试仍使用上述根命令。
 
-### PSRF-HIFTool 第三方复现（Registered）
+### PSRF-HIFTool 第三方复现（Registered 和 Mixed）
 
 固定使用 [Caoxuheng/HIFtool 的 PSRFDiff](https://github.com/Caoxuheng/HIFtool/tree/e7c015a6c1b4dfabe75a0a2d852eee59e5b55ce4/Networks/PSRFDiff)。
 [上游源码与 MIT 许可证](comparison/PSRF-DiffNet-V2/hiftool_psrf/) 随仓库提供，无需另行下载。
@@ -71,6 +71,22 @@ python test.py --model PSRF-HIFTool --dataset PaviaU --mode registered --device 
 `logs/physical/PaviaU/validation_history.csv` 的 `reg_PSNR`。
 若训练添加 `--batch_size 4`，续训和测试也要带该参数以选择 `hiftool_b4` 目录。
 不加载其他 PSRF 版本的权重。
+
+已有同一数据集、同一 batch 的 HIFTool Registered 最佳权重时，直接运行第二阶段。
+
+```bash
+python train.py --model PSRF-HIFTool --dataset PaviaU --mode mixed --device cuda:0
+python test.py --model PSRF-HIFTool --dataset PaviaU --mode mixed --device cuda:0
+```
+
+Mixed 训练默认 600 epoch，从 Registered 最佳权重初始化并重建 Adam，中断后在 Mixed 训练命令追加 `--resume auto`。
+每个样本以 10% 概率保持配准，90% 概率先形变 HR-HSI 再退化，HR-MSI 保持不变。
+两阶段均关闭 HIFTool 内部随机仿射，避免叠加形变。按 `warp_PSNR` 选权重，日志位于
+`logs/hsi_warp_final/PaviaU/validation_history.csv`。Mixed 测试使用该阶段最佳权重，
+测一次 Registered 和 10 个几何种子各 10 个形变，结果见运行目录下 `outputs/multiseed_deformation/PaviaU/`。
+
+统一 4× 合成实验支持 `PaviaU`、`Houston13`、`Chikusei`、`CAVE`、`Botswana`、`Augsburg`。
+准备好数据及传感器文件后只需更换 `--dataset`，每个数据集独立训练两阶段。此入口不适用于 Augsburg 真实 3×。
 
 ### PSRF V4 配准实验（按论文结构复现）
 

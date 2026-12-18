@@ -74,7 +74,9 @@ def load_psrf_checkpoint(path, model, args, *, expected_stage):
 
 def main(argv=None):
     args = parser(argv)
-    if args.psrf_variant and (args.test_mode != "registered_only" or not args.checkpoint):
+    if args.psrf_variant and not args.checkpoint:
+        raise ValueError("PSRF variants require an explicit checkpoint")
+    if args.psrf_variant not in (None, "hiftool") and args.test_mode != "registered_only":
         raise ValueError("Use the root PSRF-V3/V4/HIFTool registered test launcher")
     if args.test_mode == "registered_and_warp" and args.cases < 1:
         raise ValueError("--cases must be >=1")

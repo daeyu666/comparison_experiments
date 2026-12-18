@@ -222,8 +222,12 @@ def main(stage: str = "registered"):
     args = parser(stage).parse_args()
     args.stage = stage
     if args.psrf_variant:
-        if stage != "registered" or not args.checkpoint_dir or not args.log_dir:
-            raise ValueError("Use the root PSRF-V3/V4/HIFTool registered launcher with isolated run paths")
+        if stage == "mixed" and args.psrf_variant != "hiftool":
+            raise ValueError("PSRF V3 and V4 are Registered-only")
+        if stage == "mixed" and not (args.init_checkpoint or args.resume):
+            raise ValueError("Mixed PSRF-HIFTool requires a registered checkpoint or resume")
+        if not args.checkpoint_dir or not args.log_dir:
+            raise ValueError("Use the root PSRF-V3/V4/HIFTool launcher with isolated run paths")
         args.grad_clip = 0.0 if args.psrf_variant == "noclip" else 1.0
     args.validation_interval = args.validation_interval or DATASET_VALIDATION_INTERVAL[args.dataset]
     if min(args.epochs, args.batch_size, args.validation_interval, args.validation_cases) < 1:

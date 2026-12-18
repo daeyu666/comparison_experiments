@@ -27,7 +27,7 @@ PSRF_V4 = "PSRF-DiffNet-V4"
 PSRF_HIF = "PSRF-HIFTool"
 PSRF_REGISTERED = (PSRF_V3, PSRF_V4, PSRF_HIF)
 PSRF_VARIANTS = ("dense", "pca", "beta002", "noclip", "overlap")
-REGISTERED_ONLY_METHODS = frozenset(("CNMF", "HySure", *PSRF_REGISTERED, *REGISTERED_NEURAL_OPTIMIZERS))
+REGISTERED_ONLY_METHODS = frozenset(("CNMF", "HySure", PSRF_V3, PSRF_V4, *REGISTERED_NEURAL_OPTIMIZERS))
 
 # Synthetic x4 comparison protocol; EMR training batch may be overridden.
 IMAGE_SIZE = 128
@@ -170,7 +170,8 @@ _ADAPTERS = {
     "psrf-hiftool": ModelAdapter(
         canonical=PSRF_HIF, folder="PSRF-HIFTool/hiftool_b8",
         registered_train="comparison/PSRF-DiffNet-V2/train.py",
-        mixed_train="", test_script="comparison/PSRF-DiffNet-V2/test_hsi_deformed.py",
+        mixed_train="comparison/PSRF-DiffNet-V2/train_hsi_deformed.py",
+        test_script="comparison/PSRF-DiffNet-V2/test_hsi_deformed.py",
         real_train="", real_infer="", psrf_variant="hiftool", psrf_batch=8,
     ),
     "psrf-diffnet-v4": ModelAdapter(
@@ -580,6 +581,9 @@ def build_train_command(adapter: ModelAdapter, dataset: str, mode: str, device: 
         "--log_dir", str(log_dir(adapter, dataset, mode).relative_to(ROOT)),
         "--init_checkpoint", str(stage1.relative_to(ROOT)),
     ]
+    if adapter.canonical == PSRF_HIF:
+        cmd += ["--psrf_variant", "hiftool", "--n_timestep", "8",
+                "--eval_seed", str(EVAL_SEED), "--grad_clip", "1"]
     if adapter.canonical == "EMR-Diff":
         cmd += ["--eval_seed", str(EVAL_SEED), "--hidden_channels", str(width)]
     if resume_path:
@@ -643,6 +647,8 @@ def build_test_command(adapter: ModelAdapter, dataset: str, mode: str, device: s
                "--device", device, "--seed", str(MIXED_SEED),
                "--geometry_seeds", *map(str, seeds), "--cases", str(cases),
                "--eval_seed", str(eval_seed), "--max_samples", str(max_samples)]
+        if adapter.canonical == PSRF_HIF:
+            cmd += ["--training_batch", str(adapter.psrf_batch)]
         if output_override:
             cmd += ["--output_dir", str(output_override)]
         if resume_output:
@@ -653,7 +659,7 @@ def build_test_command(adapter: ModelAdapter, dataset: str, mode: str, device: s
             cmd += ["--hidden_channels", str(hidden_channels)]
         return cmd
 
-    if adapter.canonical in REGISTERED_ONLY_METHODS:
+    if adapter.canonical in REGISTERED_ONLY_METHODS or (adapter.canonical == PSRF_HIF and mode == "registered"):
         target = (Path(output_override) / "summary.json" if output_override else
                   output_dir(adapter, dataset, mode) / ("smoke_summary.json" if max_samples else "summary.json"))
         return [
@@ -691,7 +697,10 @@ def build_test_command(adapter: ModelAdapter, dataset: str, mode: str, device: s
         "--data_root", str(data_root),
         "--output_json", str(output),
     ]
-    if adapter.canonical in ("PMI-RFCoNet", "PSRF-DiffNet"):
+    if adapter.canonical == PSRF_HIF:
+        cmd += ["--psrf_variant", "hiftool", "--n_timestep", "8",
+                "--training_batch", str(adapter.psrf_batch)]
+    if adapter.canonical in ("PMI-RFCoNet", "PSRF-DiffNet", PSRF_HIF):
         cmd += ["--eval_seed", str(eval_seed), "--max_samples", str(max_samples)]
     if adapter.canonical == "EMR-Diff":
         cmd += ["--eval_seed", str(eval_seed)]
@@ -905,6 +914,11 @@ def real_protocol_summary(adapter=None, batch_size=None, *, hidden_channels=None
 
 def protocol_summary(adapter=None, batch_size=None, *, epochs=None, mode=None, hidden_channels=None, lr_override=None, grad_clip_override=None) -> str:
     if adapter and adapter.canonical in PSRF_REGISTERED:
+        if adapter.canonical == PSRF_HIF and mode == "mixed":
+            return (f"Mixed x4, physical MTF={MTF_NYQUIST}, PSRF-HIFTool 8 steps, "
+                    f"identity={IDENTITY_PROBABILITY}, deformed={DEFORMED_PROBABILITY}, "
+                    f"Adam lr=0.0001, L1, batch={training_batch_size(adapter, batch_size)}, "
+                    f"epochs={epochs or MIXED_EPOCHS}, monitor warp_PSNR")
         sampler = "HIFTool 8 steps, no warp augmentation" if adapter.canonical == PSRF_HIF else "DDPM 2000"
         return (f"Registered x4, physical MTF={MTF_NYQUIST}, {adapter.canonical} {adapter.psrf_variant}, "
                 f"Adam lr=0.0001, L1, batch={training_batch_size(adapter, batch_size)}, "

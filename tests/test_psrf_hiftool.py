@@ -1,4 +1,4 @@
-"""Check the isolated registered launcher and parity with upstream PSRFDiff."""
+"""Check the isolated two-stage launcher and parity with upstream PSRFDiff."""
 import subprocess
 import sys
 
@@ -25,9 +25,36 @@ def test_hiftool_launcher(tmp_path, monkeypatch):
         for cmd in (train, test):
             assert cmd[cmd.index("--psrf_variant")+1] == "hiftool"
             assert cmd[cmd.index("--n_timestep")+1] == "8"
-    for build in (ep.build_train_command, ep.build_test_command):
-        with pytest.raises(ValueError, match="Registered-only"):
-            build(model, "PaviaU", "mixed", "cpu")
+
+@pytest.mark.parametrize("dataset", ep.DATASETS)
+@pytest.mark.parametrize("batch", [4, 8])
+def test_mixed_hiftool(tmp_path, monkeypatch, dataset, batch):
+    monkeypatch.setattr(ep, "ROOT", tmp_path)
+    model = ep.psrf_run(ep.resolve_model("PSRF-HIFTool"), batch=batch)
+    with pytest.raises(FileNotFoundError, match="Stage-1"):
+        ep.build_train_command(model, dataset, "mixed", "cpu")
+    reg = ep.checkpoint_path(model, dataset, "registered")
+    reg.parent.mkdir(parents=True)
+    reg.touch()
+    train = ep.build_train_command(model, dataset, "mixed", "cpu")
+    assert train[1].endswith("train_hsi_deformed.py")
+    assert tmp_path / train[train.index("--init_checkpoint")+1] == reg
+    for key, value in {"--psrf_variant":"hiftool", "--registered_probability":"0.1",
+                       "--epochs":"600", "--n_timestep":"8", "--batch_size":str(batch)}.items():
+        assert train[train.index(key)+1] == value
+    mixed = ep.checkpoint_path(model, dataset, "mixed")
+    mixed.parent.mkdir(parents=True)
+    mixed.touch()
+    assert mixed != reg
+    for legacy in [False, True]:
+        cmd = ep.build_test_command(model, dataset, "mixed", "cpu", legacy_single_seed=legacy)
+        assert cmd[cmd.index("--training_batch")+1] == str(batch)
+        assert cmd[cmd.index("--checkpoint")+1] == str(mixed)
+        if legacy:
+            assert cmd[cmd.index("--psrf_variant")+1] == "hiftool"
+        else:
+            assert cmd[1].endswith("test_multiseed_deformation.py")
+            assert cmd[cmd.index("--model")+1] == ep.PSRF_HIF
 
 
 def test_upstream_parity():

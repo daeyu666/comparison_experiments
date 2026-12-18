@@ -10,7 +10,7 @@ from pathlib import Path
 import torch
 
 from experiment_protocol import (
-    DATASETS, MODES, REGISTERED_ONLY_METHODS, ROOT, checkpoint_path, model_hidden_channels, resolve_model,
+    DATASETS, MODES, REGISTERED_ONLY_METHODS, PSRF_HIF, psrf_run, ROOT, checkpoint_path, model_hidden_channels, resolve_model,
 )
 from emr_configuration import add_hidden_channels_argument, checkpoint_width, variant_suffix
 from fixed_deformation_protocol import STRENGTHS, add_suite_args, run_fixed_suite
@@ -180,6 +180,12 @@ def _pmi_rfconet(args):
     return test_set, model, p0.degrade, device, details
 
 
+def _psrf_hiftool(args):
+    args.psrf_variant = "hiftool"
+    args.n_timestep = 8
+    return _psrf(args)
+
+
 def _psrf(args):
     evaluator = _load_evaluator(resolve_model("PSRF").folder)
     cfg = evaluator.build_shared_cfg(args)
@@ -203,7 +209,7 @@ def _psrf(args):
         "hsi_channels": state.get("hsi_channels"),
         "msi_channels": state.get("msi_channels"),
         "sample_steps": model.num_timesteps,
-        "sampler": "DDPM",
+        "sampler": getattr(model, "sampler", "DDPM"),
         "sensor_fingerprint": state.get("sensor_fingerprint"),
         "registered_probability": state.get("registered_probability"),
     }
@@ -276,7 +282,7 @@ def _nonregsrnet(args):
 
 # Future comparison methods supply the same five values; the entire strength
 # schedule, full-split traversal, local-field RNG and metrics stay shared.
-MODEL_BUILDERS = {"EMR-Diff": _emr, "UAFL": _uafl, "CLSNet": _clsnet, "DRTNet": _drtnet, "PSRF-DiffNet": _psrf, "SA-RFM": _sarfm, "PSRT": _psrt, "PMI-RFCoNet": _pmi_rfconet, "MoE-PNP": _moepnp, "M2DTN": _m2dtn, "IR&ArF": _irarf, "NonRegSRNet": _nonregsrnet}
+MODEL_BUILDERS = {"EMR-Diff": _emr, "UAFL": _uafl, "CLSNet": _clsnet, "DRTNet": _drtnet, "PSRF-DiffNet": _psrf, PSRF_HIF: _psrf_hiftool, "SA-RFM": _sarfm, "PSRT": _psrt, "PMI-RFCoNet": _pmi_rfconet, "MoE-PNP": _moepnp, "M2DTN": _m2dtn, "IR&ArF": _irarf, "NonRegSRNet": _nonregsrnet}
 
 
 def parse_args(argv=None):
@@ -286,6 +292,7 @@ def parse_args(argv=None):
     p.add_argument("--mode", choices=MODES, default="mixed",
                    help="Checkpoint training stage; both modes are tested at all selected strengths")
     p.add_argument("--checkpoint", default="")
+    p.add_argument("--training_batch", type=int, help="Select PSRF-HIFTool training run")
     add_hidden_channels_argument(p)
     add_fit_args(p)
     p.add_argument("--data_root", default="./data/raw")
@@ -301,6 +308,11 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     adapter = resolve_model(args.model)
+    if adapter.canonical == PSRF_HIF:
+        adapter = psrf_run(adapter, batch=args.training_batch)
+        args.training_batch = adapter.psrf_batch
+    elif args.training_batch is not None:
+        raise ValueError("--training_batch requires PSRF-HIFTool")
     if adapter.canonical in REGISTERED_ONLY_METHODS:
         raise ValueError(f"{adapter.canonical} is Registered-only; use test.py --mode registered")
     model_hidden_channels(adapter, args.hidden_channels)

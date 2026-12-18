@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 
 from experiment_protocol import (
-    DATASETS, REGISTERED_ONLY_METHODS, ROOT, checkpoint_path, model_hidden_channels, resolve_model,
+    DATASETS, REGISTERED_ONLY_METHODS, PSRF_HIF, psrf_run, ROOT, checkpoint_path, model_hidden_channels, resolve_model,
 )
 from emr_configuration import add_hidden_channels_argument, variant_suffix
 from test_fixed_deformation import MODEL_BUILDERS
@@ -23,12 +23,13 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument(
         "--model", required=True,
-        help=("Model adapter: UAFL, EMR-Diff, CLSNet, DRTNet, PSRF-DiffNet, PSRT, SA-RFM, MoE-PNP, M2DTN, PMI-RFCoNet, or NonRegSRNet (pairwise self-supervised); "
+        help=("Model adapter: UAFL, EMR-Diff, CLSNet, DRTNet, PSRF-DiffNet, PSRF-HIFTool, PSRT, SA-RFM, MoE-PNP, M2DTN, PMI-RFCoNet, or NonRegSRNet (pairwise self-supervised); "
               "model names are case-insensitive and registered aliases are accepted."),
     )
     p.add_argument("--dataset", required=True, choices=DATASETS)
     p.add_argument("--mode", choices=["mixed"], default="mixed")
     p.add_argument("--checkpoint", default="")
+    p.add_argument("--training_batch", type=int, help="Select PSRF-HIFTool training run")
     add_hidden_channels_argument(p)
     add_fit_args(p)
     p.add_argument("--data_root", default="./data/raw")
@@ -54,6 +55,11 @@ def parse_args(argv=None):
 def main(argv=None):
     args = parse_args(argv)
     adapter = resolve_model(args.model)
+    if adapter.canonical == PSRF_HIF:
+        adapter = psrf_run(adapter, batch=args.training_batch)
+        args.training_batch = adapter.psrf_batch
+    elif args.training_batch is not None:
+        raise ValueError("--training_batch requires PSRF-HIFTool")
     if adapter.canonical in REGISTERED_ONLY_METHODS:
         raise ValueError(f"{adapter.canonical} is Registered-only; use test.py --mode registered")
     model_hidden_channels(adapter, args.hidden_channels)
