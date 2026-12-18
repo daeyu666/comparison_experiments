@@ -16,13 +16,13 @@ def parse_args():
     p = argparse.ArgumentParser(
         description="Unified two-stage comparison training launcher"
     )
-    p.add_argument("--model", required=True, help="e.g. UAFL, EMR-Diff, CLSNet, DRTNet, PSRF-DiffNet, PSRF-V3, PSRF-V4, PSRT, MoG-DCN, ESFS, SA-RFM, PMI-RFCoNet, MoE-PNP or IR&ArF")
+    p.add_argument("--model", required=True, help="e.g. UAFL, EMR-Diff, CLSNet, DRTNet, PSRF-DiffNet, PSRF-V3, PSRF-V4, PSRF-HIFTool, PSRT, MoG-DCN, ESFS, SA-RFM, PMI-RFCoNet, MoE-PNP or IR&ArF")
     p.add_argument("--psrf_variant", choices=PSRF_VARIANTS, help="Registered PSRF-V3 experiment")
     p.add_argument("--dataset", required=True, choices=DATASETS)
     p.add_argument("--mode", required=True, choices=MODES)
     p.add_argument("--device", default="cuda:0")
     p.add_argument("--batch_size", type=int, default=None,
-                   help="Training batch for EMR-Diff (2) or PSRF-V3 (4) or PSRF-V4 (8). Learning rate is unchanged.")
+                   help="Training batch for EMR-Diff (2) or PSRF-V3 (4) or PSRF-V4/PSRF-HIFTool (8). Learning rate is unchanged.")
     p.add_argument("--lr", type=float, default=None,
                    help="Explicit Adam learning-rate override for IR&ArF or PMI-RFCoNet")
     p.add_argument("--grad_clip",type=float,default=None,help="PMI-RFCoNet only: gradient norm limit; 0 disables clipping")

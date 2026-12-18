@@ -137,7 +137,10 @@ def build_shared_cfg(args) -> TrainConfig:
 
 def build_model(info, args, device):
     hsi, msi = int(info["n_bands"]), int(info["n_select_bands"])
-    if getattr(args, "psrf_variant", None) == "paper":
+    if getattr(args, "psrf_variant", None) == "hiftool":
+        from psrf_hiftool import RegisteredHIFTool
+        model = RegisteredHIFTool(args, hsi, msi).to(device)
+    elif getattr(args, "psrf_variant", None) == "paper":
         from psrf_v4 import PaperDiffusion
         model = PaperDiffusion(args, hsi, msi).to(device)
     else:

@@ -26,6 +26,7 @@ comparison/*/logs/*
 
 outputs/augsburg2_wald_center_holdout/
 
-# Registered PSRF V3 variant outputs
+# Registered PSRF variant outputs
 comparison/PSRF-DiffNet-V3/*/outputs/
 comparison/PSRF-DiffNet-V4/*/outputs/
+comparison/PSRF-HIFTool/*/outputs/

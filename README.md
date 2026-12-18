@@ -49,6 +49,29 @@ PaviaU / Houston13 / Chikusei / CAVE / Botswana / Augsburg
 `experiment_protocol.py`。新对比方法接入时只需要增加一次模型适配注册，
 之后训练和测试仍使用上述根命令。
 
+### PSRF-HIFTool 第三方复现（Registered）
+
+固定使用 [Caoxuheng/HIFtool 的 PSRFDiff](https://github.com/Caoxuheng/HIFtool/tree/e7c015a6c1b4dfabe75a0a2d852eee59e5b55ce4/Networks/PSRFDiff)。
+[上游源码与 MIT 许可证](comparison/PSRF-DiffNet-V2/hiftool_psrf/) 随仓库提供，无需另行下载。
+[适配器](comparison/PSRF-DiffNet-V2/psrf_hiftool.py) 使用数据集实际通道数和统一 4× 退化，
+训练块 64×64，验证和测试按 64×64 无重叠分块。Registered 关闭上游随机仿射增强。
+保留上游 64 通道、6 个残差块、L1 和 8 步采样（高斯初始状态，后续使用后验均值）。
+这是第三方改版，实验中应与原论文实现分开标注。
+
+```bash
+python train.py --model PSRF-HIFTool --dataset PaviaU --mode registered --device cuda:0
+# 仅中断后使用
+python train.py --model PSRF-HIFTool --dataset PaviaU --mode registered --device cuda:0 --resume auto
+# 测试验证集最佳权重
+python test.py --model PSRF-HIFTool --dataset PaviaU --mode registered --device cuda:0
+```
+
+默认 Adam 1e-4、梯度裁剪 1、batch 8、800 epoch，PaviaU 每 20 epoch 验证一次。
+默认运行目录为 `comparison/PSRF-HIFTool/hiftool_b8/`，查看其中
+`logs/physical/PaviaU/validation_history.csv` 的 `reg_PSNR`。
+若训练添加 `--batch_size 4`，续训和测试也要带该参数以选择 `hiftool_b4` 目录。
+不加载其他 PSRF 版本的权重。
+
 ### PSRF V4 配准实验（按论文结构复现）
 
 [psrf_v4.py](comparison/PSRF-DiffNet-V2/psrf_v4.py) 依据 Qu 等的
