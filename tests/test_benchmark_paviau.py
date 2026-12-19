@@ -24,7 +24,8 @@ def test_repeated_inference_work_counts_mac_twice_but_shares_parameters():
 def test_benchmark_plan_includes_all_methods_without_data(capsys):
     assert benchmark.main(["--dry_run", "--emr_width", "128"]) == 0
     plan = capsys.readouterr().out
-    assert plan.count("PLAN ") == 13
+    assert plan.count("PLAN ") == 14
+    assert "PSRF-HIFTool/hiftool_b8/checkpoints/hsi_warp_final/PaviaU/best.pth.tar" in plan
     assert "best_base128.pth.tar" in plan
     assert "hsi_warp_final/PaviaU" in plan
 
@@ -36,7 +37,7 @@ def test_initialized_plan_keeps_emr_width_without_resolving_checkpoints(monkeypa
     monkeypatch.setattr(benchmark, "resolve_checkpoint", unexpected)
     assert benchmark.main(["--dry_run", "--no_checkpoints", "--emr_width", "128"]) == 0
     plan = capsys.readouterr().out
-    assert plan.count("initialized (no checkpoint)") == 11
+    assert plan.count("initialized (no checkpoint)") == 12
     assert "backbone_width=128" in plan
 
 
@@ -63,3 +64,24 @@ def test_retry_ours_preserves_other_rows(tmp_path, monkeypatch):
         old, new = csv.DictReader(handle)
     assert all(old[key] == value for key, value in baseline.items())
     assert (new["method"], new["status"], new["params_M"]) == ("ours", "ok", "2.0")
+
+
+def test_psrf_counts_one_model_and_all_four_tiles():
+    import subprocess
+    import sys
+    subprocess.run([sys.executable, "-c", """
+from types import SimpleNamespace
+import torch
+import benchmark_paviau as b
+torch.set_num_threads(2)
+cfg = b.test_args(SimpleNamespace(device='cpu', seed=1234, data_root='.'))
+predict, modules, details = b.initialized_baseline(
+    'PSRF-HIFTool', cfg, torch.ones(4, 103)/103, torch.device('cpu'))
+assert b.parameter_count(modules) == 1402142
+assert details['diffusion_steps'] == 8 and details['backbone_width'] == 64
+assert details['schedule'] == 'linear' and details['training_batch'] == 8
+calls = []
+modules[0].frfb.register_forward_hook(lambda m, args, out: calls.append(1))
+out = predict(torch.rand(b.LR_SHAPE), torch.rand(b.MSI_SHAPE))
+assert out.shape == b.OUT_SHAPE and torch.isfinite(out).all() and len(calls) == 32
+"""], cwd=benchmark.ROOT, check=True)

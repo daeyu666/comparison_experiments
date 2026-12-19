@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parent
 METHODS = ("CNMF", "HySure", "MoG-DCN", "PSRT", "ESFS", "CLSNet", "EMR-Diff", "M2DTN",
-           "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "UAFL", "ours")
+           "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "UAFL", "PSRF-HIFTool", "ours")
 CLASSICAL = frozenset(("CNMF", "HySure"))
 REGISTERED = CLASSICAL | {"MoG-DCN", "PSRT", "ESFS", "CLSNet", "EMR-Diff"}
 REGISTERED_ONLY = CLASSICAL | {"MoG-DCN", "ESFS"}
@@ -234,6 +234,9 @@ def initialized_baseline(method, cfg, srf, device):
     """Build the same standard PaviaU modules as the test entry points."""
     info = {"n_bands": srf.shape[1], "n_select_bands": srf.shape[0], "srf_weights": srf,
             "scale_ratio": cfg.scale_ratio}
+    if method == "PSRF-HIFTool":
+        from paper_psrf import paper_predictor
+        return paper_predictor(cfg, srf, device, initialized=True)
     if method in ("UAFL", "EMR-Diff"):
         from test_fixed_deformation import _load_evaluator
 
@@ -302,6 +305,9 @@ def benchmark_baseline(args):
     modules = []
     if args.no_checkpoints:
         predict, modules, details = initialized_baseline(method, cfg, srf, device)
+    elif method == "PSRF-HIFTool":
+        from paper_psrf import paper_predictor
+        predict, modules, details = paper_predictor(cfg, srf, device)
     elif method in ("MoG-DCN", "ESFS"):
         from comparison.registered_fusion.runner import make_model, load_state
 
@@ -395,6 +401,9 @@ def resolve_checkpoint(method, stage, explicit, emr_width):
 
     if explicit:
         return Path(explicit).expanduser().resolve()
+    if method == "PSRF-HIFTool":
+        from paper_psrf import paper_checkpoint
+        return paper_checkpoint("PaviaU", stage, ROOT.parent / "模型权重")
     width = emr_width if method == "EMR-Diff" else None
     path = checkpoint_path(resolve_model(method), "PaviaU", stage, width)
     if method == "EMR-Diff" and width is None and not path.is_file():

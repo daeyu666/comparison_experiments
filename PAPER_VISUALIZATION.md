@@ -166,3 +166,21 @@ python render_paper_visualizations.py \
 如果是首次可视化且没有上述设置文件，省略 `--reuse_display_settings`。
 CAVE 默认仍是每个测试场景中心 128×128，可通过 `--cave_crop` 保持与之前一致。
 输出位于 `figures/<数据集>/unregistered/{registered,warp}/ours/<样本>/`。
+
+## 补入 PSRF-HIFTool 的 Mixed 结果
+
+在 comparison_experiments 根目录执行。每个数据集默认使用
+`comparison/PSRF-HIFTool/hiftool_b8/checkpoints/hsi_warp_final/<数据集>/best.pth.tar`。
+若本地没有该文件，也可把完整的 `hiftool_b8` 目录放在 `--weights_root` 下。
+默认宽度 64、训练 batch 8、8 步线性调度。两种观测共用同一个 Mixed 检查点和配对噪声。
+载入时检查训练阶段、网络版本、传感器指纹和数据集。旧版 PSRF-V2 和余弦调度权重不可替代。
+
+```bash
+python export_paper_predictions.py --datasets PaviaU CAVE --groups unregistered --methods PSRF-HIFTool --device cuda:0 --resume
+python render_paper_visualizations.py --datasets PaviaU CAVE --groups unregistered --methods PSRF-HIFTool --reuse_display_settings
+```
+
+若是第一次绘图，省略 `--reuse_display_settings`。如果原实验改过裁块或种子，需沿用原选项。
+默认每个条件包含 PaviaU 中心块和 CAVE 的 12 个测试场景中心块。
+每块的 RGB、RMSE、SAM 图保存在
+`outputs/paper_visualization/figures/<数据集>/unregistered/{registered,warp}/PSRF-HIFTool/<样本>/`。

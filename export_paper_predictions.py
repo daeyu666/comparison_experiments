@@ -16,7 +16,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parent
 DATASETS = ("PaviaU", "CAVE")
 REGISTERED = ("CNMF", "HySure", "MoG-DCN", "PSRT", "ESFS", "CLSNet", "EMR-Diff", "ours")
-UNREGISTERED = ("M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "UAFL", "ours")
+UNREGISTERED = ("M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "UAFL", "PSRF-HIFTool", "ours")
 GROUPS = {"registered": REGISTERED, "unregistered": UNREGISTERED}
 CLASSICAL = ("CNMF", "HySure")
 SRF_CHECKED = ("MoG-DCN", "M2DTN", "PMI-RFCoNet", "SA-RFM")
@@ -45,6 +45,14 @@ def checkpoint_for(root, method, folder, dataset, width, override=None):
         if not path.is_file():
             raise FileNotFoundError(path)
         return path
+    if method == "PSRF-HIFTool":
+        from paper_psrf import paper_checkpoint
+        if folder != "hsi_warp_final":
+            raise ValueError("Paper PSRF-HIFTool figures require mixed weights")
+        path = paper_checkpoint(dataset, weights_root=root)
+        if not path.is_file():
+            raise FileNotFoundError(path)
+        return path.resolve()
     directory = root / f"{method}-checkpoints" / folder / dataset
     suffixes = (".pth.tar", ".pth", ".pt", ".ckpt")
     stem = "best" if method != "EMR-Diff" or width in (None, 64) else f"best_base{width}"
@@ -372,7 +380,11 @@ def export_worker(job):
                 raise ValueError(f"Checkpoint SRF {srf_report['status']}; see SRF_AUDIT above. "
                                  "If available, pass the exact training matrix with --training_srf.")
             cfg._verified_shared_srf = (srf_report["checkpoint_sha256"], srf_report["shared_sha256"])
-        if method in ("MoG-DCN", "ESFS"):
+        if method == "PSRF-HIFTool":
+            from paper_psrf import paper_predictor
+            predict, _, model_options = paper_predictor(cfg, srf, device)
+            model_options["training_stage"] = cfg.mode
+        elif method in ("MoG-DCN", "ESFS"):
             from comparison.registered_fusion.runner import load_state, make_model
 
             _, info = dataset_and_info(cfg)
@@ -390,7 +402,8 @@ def export_worker(job):
 
             test, predict, _, _, _ = MODEL_BUILDERS[method](cfg)
             model_srf = test.srf_weights
-        if not np.array_equal(np.asarray(model_srf), srf):
+        # PSRF validates the shared SRF fingerprint in its strict checkpoint loader.
+        if method != "PSRF-HIFTool" and not np.array_equal(np.asarray(model_srf), srf):
             raise ValueError(f"{method} test SRF differs from the shared input SRF")
         predictors = {c: predict for c in conditions}
         cfg_paths = {"model": Path(cfg.checkpoint)}
@@ -596,6 +609,13 @@ def main(argv=None):
     os.chdir(ROOT)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     manifests, inputs = [], {}
+    summary = args.output_dir / "export_summary.json"
+    if args.resume and args.methods and summary.is_file():
+        # A method-only supplement should retain records for previous exports.
+        selected = {(job["dataset"], job["group"], job["method"]) for job, _ in plans}
+        manifests = [row for row in json.loads(summary.read_text(encoding="utf-8"))
+                     if (row["dataset"], row["group"], row["method"]) not in selected]
+    kept_count = len(manifests)
     with TemporaryDirectory(prefix="paper-visualization-") as temp:
         spec = Path(temp) / "job.json"
         for job, error in plans:
@@ -622,8 +642,8 @@ def main(argv=None):
                             error=error, log=str(log) if log.is_file() else None)
             manifests.append(manifest)
             print(f"{manifest['status'].upper()} {dataset}/{group}/{method} {error or ''}", flush=True)
-            write_json(args.output_dir / "export_summary.json", manifests)
-    return int(any(m["status"] == "failed" for m in manifests))
+            write_json(summary, manifests)
+    return int(any(m["status"] == "failed" for m in manifests[kept_count:]))
 
 
 if __name__ == "__main__":

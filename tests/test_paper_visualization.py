@@ -73,3 +73,30 @@ def test_paviau_srf_audit_proves_roundoff_but_rejects_a_different_sensor(tmp_pat
     proof = tmp_path / "original.npy"
     np.save(proof, shared)
     assert audit(checkpoint, shared, cfg, proof)["status"] == "unverified"
+
+
+@pytest.mark.parametrize("dataset", ["PaviaU", "CAVE"])
+def test_psrf_mixed_figure_weights(tmp_path, monkeypatch, dataset):
+    import experiment_protocol as protocol
+    from export_paper_predictions import REGISTERED, UNREGISTERED
+    from benchmark_paviau import resolve_checkpoint
+    monkeypatch.setattr(protocol, "ROOT", tmp_path)
+    method = "PSRF-HIFTool"
+    assert method in UNREGISTERED and method not in REGISTERED
+    run = tmp_path / "comparison" / method / "hiftool_b8" / "checkpoints"
+    archive = tmp_path / "archive"
+    reg = run / "physical" / dataset / "best.pth.tar"
+    reg.parent.mkdir(parents=True)
+    reg.touch()
+    with pytest.raises(FileNotFoundError):
+        checkpoint_for(archive, method, "hsi_warp_final", dataset, None)
+    mixed = run / "hsi_warp_final" / dataset / "best.pth.tar"
+    mixed.parent.mkdir(parents=True)
+    mixed.touch()
+    assert checkpoint_for(archive, method, "hsi_warp_final", dataset, None) == mixed
+    if dataset == "PaviaU":
+        assert resolve_checkpoint(method, "mixed", None, None) == mixed
+    copied = archive / "hiftool_b8" / "checkpoints" / "hsi_warp_final" / dataset / "best.pth.tar"
+    copied.parent.mkdir(parents=True)
+    mixed.rename(copied)
+    assert checkpoint_for(archive, method, "hsi_warp_final", dataset, None) == copied

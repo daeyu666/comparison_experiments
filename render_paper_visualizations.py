@@ -223,6 +223,10 @@ def main(argv=None):
                 values = np.load(meta.parent / (field + ".npy"), allow_pickle=False)
                 save_image(map_rgb(values, ERROR_CMAP, norms[field]), dest / (field + ".png"), args.zoom)
             rendered += 1
+        if saved_display is not None:
+            # A filtered render must not discard the other crops' GT stretch settings.
+            saved_display["samples"] = {**saved_display.get("samples", {}), **notes["samples"]}
+            notes = saved_display
         (output / dataset / "display_settings.json").write_text(
             json.dumps(notes, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"Rendered {rendered} result folders under {output}")
