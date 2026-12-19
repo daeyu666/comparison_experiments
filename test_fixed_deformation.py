@@ -10,7 +10,7 @@ from pathlib import Path
 import torch
 
 from experiment_protocol import (
-    DATASETS, MODES, REGISTERED_ONLY_METHODS, PSRF_HIF, add_psrf_width, psrf_run, ROOT, checkpoint_path, model_hidden_channels, resolve_model,
+    DATASETS, MODES, REGISTERED_ONLY_METHODS, PSRF_HIF, add_psrf_options, psrf_run, ROOT, checkpoint_path, model_hidden_channels, resolve_model,
 )
 from emr_configuration import add_hidden_channels_argument, checkpoint_width, variant_suffix
 from fixed_deformation_protocol import STRENGTHS, add_suite_args, run_fixed_suite
@@ -288,7 +288,7 @@ MODEL_BUILDERS = {"EMR-Diff": _emr, "UAFL": _uafl, "CLSNet": _clsnet, "DRTNet": 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--model", required=True)
-    add_psrf_width(p)
+    add_psrf_options(p)
     p.add_argument("--dataset", required=True, choices=DATASETS)
     p.add_argument("--mode", choices=MODES, default="mixed",
                    help="Checkpoint training stage; both modes are tested at all selected strengths")
@@ -308,7 +308,7 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    adapter = psrf_run(resolve_model(args.model), width=args.psrf_width)
+    adapter = psrf_run(resolve_model(args.model), width=args.psrf_width, schedule=args.psrf_schedule)
     if adapter.canonical == PSRF_HIF:
         adapter = psrf_run(adapter, batch=args.training_batch)
         args.training_batch = adapter.psrf_batch

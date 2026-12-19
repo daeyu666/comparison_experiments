@@ -300,7 +300,8 @@ def main(stage: str = "registered"):
         "arguments": vars(args),
     }
     if args.psrf_variant == "hiftool":
-        protocol.update(upstream_revision=model.upstream_revision,
+        protocol.update(upstream_revision=model.upstream_revision, schedule=model.schedule,
+                        alpha_bar_T=float(model.alpha_bar[-1]),
                         nonregistration_probability=model.nonregistration_probability,
                         beta_end=float(model.betas[-1]), tile_overlap=0)
     elif args.psrf_variant:

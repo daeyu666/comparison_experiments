@@ -9,7 +9,7 @@ from comparison.NonRegSRNet.options import add_fit_args
 from comparison.traditional.options import add_classical_args, DEFAULTS as CLASSICAL_DEFAULTS
 
 from experiment_protocol import (
-    PSRF_VARIANTS, PSRF_REGISTERED, PSRF_HIF, add_psrf_width, psrf_run,
+    PSRF_VARIANTS, PSRF_REGISTERED, PSRF_HIF, add_psrf_options, psrf_run,
     DATASETS, MODES, REGISTERED_ONLY_METHODS, ROOT, TEST_GEOMETRY_SEEDS, build_test_command, protocol_summary, resolve_model,
 )
 
@@ -21,7 +21,7 @@ def parse_args(argv=None):
     p.add_argument("--model", required=True, help="e.g. UAFL, EMR-Diff, CLSNet, DRTNet, PSRF-DiffNet, PSRF-V3, PSRF-V4, PSRF-HIFTool, PSRT, SA-RFM, PMI-RFCoNet, CNMF, HySure, MoG-DCN, ESFS, MoE-PNP, M2DTN or NonRegSRNet")
     p.add_argument("--batch_size", type=int, help="Select PSRF-V3 (4) or PSRF-V4/PSRF-HIFTool (8) training run")
     p.add_argument("--psrf_variant", choices=PSRF_VARIANTS, help="Registered PSRF-V3 experiment")
-    add_psrf_width(p)
+    add_psrf_options(p)
     p.add_argument("--dataset", required=True, choices=DATASETS)
     p.add_argument("--mode", required=True, choices=MODES)
     p.add_argument("--device", default="cuda:0")
@@ -52,7 +52,7 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
-    adapter = psrf_run(resolve_model(args.model), args.psrf_variant, args.batch_size, args.psrf_width)
+    adapter = psrf_run(resolve_model(args.model), args.psrf_variant, args.batch_size, args.psrf_width, args.psrf_schedule)
     if args.batch_size is not None and adapter.canonical not in PSRF_REGISTERED:
         raise ValueError("Test --batch_size only selects a PSRF-V3/V4/HIFTool checkpoint")
     cmd = build_test_command(adapter, args.dataset, args.mode, args.device,

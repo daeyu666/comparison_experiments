@@ -110,3 +110,53 @@ def test_width_isolation(tmp_path, monkeypatch):
                     ep.build_test_command(wide, "Augsburg", mode, "cpu", legacy_single_seed=True)):
             assert cmd[cmd.index("--psrf_width")+1] == "96"
             assert "hiftool_w96_b4" in " ".join(cmd)
+
+
+def test_cosine_routes(tmp_path, monkeypatch):
+    monkeypatch.setattr(ep, "ROOT", tmp_path)
+    base = ep.resolve_model("PSRF-HIFTool")
+    model = ep.psrf_run(base, schedule="cosine")
+    assert model.folder == "PSRF-HIFTool/hiftool_cosine_b8"
+    assert ep.psrf_run(base, schedule="linear").folder == base.folder
+    with pytest.raises(ValueError, match="psrf_schedule"):
+        ep.psrf_run(ep.resolve_model("PSRF-V4"), schedule="cosine")
+    for mode in ("registered", "mixed"):
+        ck = ep.checkpoint_path(model, "Augsburg", mode)
+        ck.parent.mkdir(parents=True)
+        ck.touch()
+        ck.with_name("last.pth.tar").touch()
+        for cmd in (ep.build_train_command(model, "Augsburg", mode, "cpu"),
+                    ep.build_train_command(model, "Augsburg", mode, "cpu", resume="auto"),
+                    ep.build_test_command(model, "Augsburg", mode, "cpu"),
+                    ep.build_test_command(model, "Augsburg", mode, "cpu", legacy_single_seed=True)):
+            assert cmd[cmd.index("--psrf_schedule")+1] == "cosine"
+            assert cmd[cmd.index("--psrf_width")+1] == "64"
+            assert "hiftool_cosine_b8" in " ".join(cmd)
+
+
+def test_cosine_augsburg_channels():
+    subprocess.run([sys.executable, "-c", """
+import torch
+from types import SimpleNamespace
+from unittest.mock import patch
+from psrf_hiftool import RegisteredHIFTool
+torch.set_num_threads(2)
+torch.manual_seed(47)
+args = SimpleNamespace(patch_size=16, scale_ratio=4, n_timestep=8, psrf_schedule='cosine')
+m = RegisteredHIFTool(args, 242, 4)
+assert m.architecture_id.endswith('cosine-all8') and m.frfb.fusion.hsi_embed.out_channels == 64
+assert torch.all(m.alpha_bar.diff() < 0) and 0 < m.alpha_bar[-1] < 4e-5
+torch.testing.assert_close(m.alpha_bar, m.alphas.cumprod(0))
+torch.testing.assert_close(m.alpha_bar_prev[1:], m.alpha_bar[:-1])
+torch.testing.assert_close(m.posterior_coef1, m.betas*m.alpha_bar_prev.sqrt()/(1-m.alpha_bar))
+torch.testing.assert_close(m.posterior_coef2, (1-m.alpha_bar_prev)*m.alphas.sqrt()/(1-m.alpha_bar))
+torch.testing.assert_close(m.posterior_variance, m.betas*(1-m.alpha_bar_prev)/(1-m.alpha_bar))
+gt, y, lr = torch.rand(8,242,16,16), torch.rand(8,4,16,16), torch.rand(8,242,4,4)
+with patch('torch.randint', return_value=torch.arange(8)) as draw:
+    loss = m(gt, y, lr)
+    draw.assert_called_once_with(0, 8, (8,), device=gt.device)
+loss.backward()
+assert torch.isfinite(loss) and m.frfb.fusion.fuse[-1].weight.grad.abs().sum() > 0
+out = m.eval().super_resolution(y[:1],lr[:1])
+assert out.shape == gt[:1].shape and torch.isfinite(out).all()
+"""], cwd=ep.ROOT / "comparison/PSRF-DiffNet-V2", check=True)

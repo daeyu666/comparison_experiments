@@ -20,7 +20,7 @@ from config import TrainConfig, get_dataset_configs  # noqa: E402
 from diffusion import Diffusion
 from network import CCFnet
 from tiling import infer_scene_tiled
-from experiment_protocol import DATASETS, add_psrf_width  # noqa: E402
+from experiment_protocol import DATASETS, add_psrf_options  # noqa: E402
 from comparison.UAFL.common import require_srf_weights  # noqa: E402
 from comparison.UAFL.hsi_deformation import (  # noqa: E402
     make_deformed_lr_hsi, sample_synthetic_geometry, sample_training_geometry_batch,
@@ -28,7 +28,7 @@ from comparison.UAFL.hsi_deformation import (  # noqa: E402
 
 
 def add_data_args(parser) -> None:
-    add_psrf_width(parser)
+    add_psrf_options(parser)
     parser.add_argument("--dataset", choices=DATASETS, default="PaviaU")
     parser.add_argument("--data_root", default="./data/raw")
     for name, default in (("image_size", 128), ("patch_size", 64), ("stride", 32), ("scale_ratio", 4)):

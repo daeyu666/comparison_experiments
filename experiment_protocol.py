@@ -86,6 +86,7 @@ class ModelAdapter:
     psrf_variant: str = ""
     psrf_batch: int = 0
     psrf_width: int = 64
+    psrf_schedule: str = "linear"
 
 
 _ADAPTERS = {
@@ -301,12 +302,18 @@ def psrf_method(variant):
     return PSRF_V3 if variant else "PSRF-DiffNet"
 
 
-def add_psrf_width(parser):
+def add_psrf_options(parser):
+    parser.add_argument("--psrf_schedule", choices=("linear", "cosine"),
+                        help="PSRF-HIFTool linear (upstream) or cosine (all 8 steps)")
     parser.add_argument("--psrf_width", type=int, choices=(64, 96),
                         help="PSRF-HIFTool feature width (default 64)")
 
 
-def psrf_run(adapter, variant=None, batch=None, width=None):
+def psrf_run(adapter, variant=None, batch=None, width=None, schedule=None):
+    if schedule is not None:
+        if adapter.canonical != PSRF_HIF or schedule not in ("linear", "cosine"):
+            raise ValueError("--psrf_schedule requires PSRF-HIFTool and linear or cosine")
+        adapter = replace(adapter, psrf_schedule=schedule)
     if width is not None:
         if adapter.canonical != PSRF_HIF or width not in (64, 96):
             raise ValueError("--psrf_width requires PSRF-HIFTool and width 64 or 96")
@@ -318,6 +325,8 @@ def psrf_run(adapter, variant=None, batch=None, width=None):
         if batch < 1:
             raise ValueError("Batch size must be positive")
         suffix = "" if adapter.psrf_width == 64 else f"_w{adapter.psrf_width}"
+        if adapter.psrf_schedule == "cosine":
+            suffix += "_cosine"
         return replace(adapter, folder=f"{adapter.canonical}/{adapter.psrf_variant}{suffix}_b{batch}",
                        psrf_batch=batch)
     if adapter.canonical != PSRF_V3:
@@ -330,6 +339,10 @@ def psrf_run(adapter, variant=None, batch=None, width=None):
         raise ValueError("Invalid PSRF V3 variant or batch size")
     return replace(adapter, folder=f"{PSRF_V3}/{variant}_b{batch}",
                    psrf_variant=variant, psrf_batch=batch)
+
+
+def _hiftool_options(adapter):
+    return ["--psrf_width", str(adapter.psrf_width), "--psrf_schedule", adapter.psrf_schedule]
 
 
 def checkpoint_path(adapter: ModelAdapter, dataset: str, mode: str, hidden_channels=None) -> Path:
@@ -556,7 +569,7 @@ def build_train_command(adapter: ModelAdapter, dataset: str, mode: str, device: 
             common += ["--psrf_variant", adapter.psrf_variant, "--eval_seed", str(EVAL_SEED),
                        "--grad_clip", "0" if adapter.psrf_variant == "noclip" else "1"]
         if adapter.canonical == PSRF_HIF:
-            common += ["--n_timestep", "8", "--psrf_width", str(adapter.psrf_width)]
+            common += ["--n_timestep", "8", *_hiftool_options(adapter)]
         cmd += common
         if resume_path:
             cmd += ["--resume", str(resume_path)]
@@ -594,7 +607,7 @@ def build_train_command(adapter: ModelAdapter, dataset: str, mode: str, device: 
         "--init_checkpoint", str(stage1.relative_to(ROOT)),
     ]
     if adapter.canonical == PSRF_HIF:
-        cmd += ["--psrf_variant", "hiftool", "--n_timestep", "8", "--psrf_width", str(adapter.psrf_width),
+        cmd += ["--psrf_variant", "hiftool", "--n_timestep", "8", *_hiftool_options(adapter),
                 "--eval_seed", str(EVAL_SEED), "--grad_clip", "1"]
     if adapter.canonical == "EMR-Diff":
         cmd += ["--eval_seed", str(EVAL_SEED), "--hidden_channels", str(width)]
@@ -660,7 +673,7 @@ def build_test_command(adapter: ModelAdapter, dataset: str, mode: str, device: s
                "--geometry_seeds", *map(str, seeds), "--cases", str(cases),
                "--eval_seed", str(eval_seed), "--max_samples", str(max_samples)]
         if adapter.canonical == PSRF_HIF:
-            cmd += ["--training_batch", str(adapter.psrf_batch), "--psrf_width", str(adapter.psrf_width)]
+            cmd += ["--training_batch", str(adapter.psrf_batch), *_hiftool_options(adapter)]
         if output_override:
             cmd += ["--output_dir", str(output_override)]
         if resume_output:
@@ -681,7 +694,7 @@ def build_test_command(adapter: ModelAdapter, dataset: str, mode: str, device: s
             "--max_samples", str(max_samples), "--output_json", str(target),
             *(["--psrf_variant", adapter.psrf_variant, "--training_batch", str(adapter.psrf_batch)]
               if adapter.canonical in PSRF_REGISTERED else []),
-            *(["--n_timestep", "8", "--psrf_width", str(adapter.psrf_width)] if adapter.canonical == PSRF_HIF else []),
+            *(["--n_timestep", "8", *_hiftool_options(adapter)] if adapter.canonical == PSRF_HIF else []),
         ]
     output = Path(output_override) / "legacy_test.json" if output_override else (
         ROOT / "comparison" / adapter.folder / "outputs" / "unified_two_stage"
@@ -710,7 +723,7 @@ def build_test_command(adapter: ModelAdapter, dataset: str, mode: str, device: s
         "--output_json", str(output),
     ]
     if adapter.canonical == PSRF_HIF:
-        cmd += ["--psrf_variant", "hiftool", "--n_timestep", "8", "--psrf_width", str(adapter.psrf_width),
+        cmd += ["--psrf_variant", "hiftool", "--n_timestep", "8", *_hiftool_options(adapter),
                 "--training_batch", str(adapter.psrf_batch)]
     if adapter.canonical in ("PMI-RFCoNet", "PSRF-DiffNet", PSRF_HIF):
         cmd += ["--eval_seed", str(eval_seed), "--max_samples", str(max_samples)]
@@ -927,11 +940,11 @@ def real_protocol_summary(adapter=None, batch_size=None, *, hidden_channels=None
 def protocol_summary(adapter=None, batch_size=None, *, epochs=None, mode=None, hidden_channels=None, lr_override=None, grad_clip_override=None) -> str:
     if adapter and adapter.canonical in PSRF_REGISTERED:
         if adapter.canonical == PSRF_HIF and mode == "mixed":
-            return (f"Mixed x4, physical MTF={MTF_NYQUIST}, PSRF-HIFTool width={adapter.psrf_width}, 8 steps, "
+            return (f"Mixed x4, physical MTF={MTF_NYQUIST}, PSRF-HIFTool width={adapter.psrf_width}, {adapter.psrf_schedule}, 8 steps, "
                     f"identity={IDENTITY_PROBABILITY}, deformed={DEFORMED_PROBABILITY}, "
                     f"Adam lr=0.0001, L1, batch={training_batch_size(adapter, batch_size)}, "
                     f"epochs={epochs or MIXED_EPOCHS}, monitor warp_PSNR")
-        sampler = f"HIFTool width={adapter.psrf_width}, 8 steps, no warp augmentation" if adapter.canonical == PSRF_HIF else "DDPM 2000"
+        sampler = f"HIFTool width={adapter.psrf_width}, {adapter.psrf_schedule}, 8 steps, no warp augmentation" if adapter.canonical == PSRF_HIF else "DDPM 2000"
         return (f"Registered x4, physical MTF={MTF_NYQUIST}, {adapter.canonical} {adapter.psrf_variant}, "
                 f"Adam lr=0.0001, L1, batch={training_batch_size(adapter, batch_size)}, "
                 f"epochs={epochs or REGISTERED_EPOCHS}, {sampler}")

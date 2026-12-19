@@ -72,6 +72,20 @@ python test.py --model PSRF-HIFTool --dataset PaviaU --mode registered --device 
 若训练添加 `--batch_size 4`，续训和测试也要带该参数以选择 `hiftool_b4` 目录。
 不加载其他 PSRF 版本的权重。
 
+#### Augsburg 4× 余弦调度实验
+
+```bash
+python train.py --model PSRF-HIFTool --dataset Augsburg --mode registered --psrf_width 64 --psrf_schedule cosine --device cuda:0
+python test.py --model PSRF-HIFTool --dataset Augsburg --mode registered --psrf_width 64 --psrf_schedule cosine --device cuda:0
+```
+
+这是独立的训练配置。保留上游网络、8 步、L1 和后验均值采样，使用偏移 0.008、
+β 上限 0.999 的余弦调度，均匀抽取索引 0 至 7。终端累计 α 约为 3.7472e-5。
+原线性配置抽取索引 1 至 7。比较时需注明调度和时间步覆盖范围均有变化。
+从头训练，默认目录为 `comparison/PSRF-HIFTool/hiftool_cosine_b8/`。
+续训、诊断、Mixed 训练和测试均需保留 `--psrf_schedule cosine`。
+省略该参数使用原版线性调度。不同调度的权重不可混用。
+
 默认特征宽度为 64。可通过 `--psrf_width 96` 同时加宽 HIFTool 粗配准、精配准和融合分支。
 该实验从头训练，默认 batch 8 的运行目录为 `comparison/PSRF-HIFTool/hiftool_w96_b8/`。
 续训、诊断、Mixed 训练及测试均需保持相同宽度和 batch。省略宽度参数仍使用原版 64 的目录和权重。

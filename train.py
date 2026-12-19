@@ -7,7 +7,7 @@ import subprocess
 from emr_configuration import add_hidden_channels_argument
 
 from experiment_protocol import (
-    PSRF_VARIANTS, add_psrf_width, psrf_run,
+    PSRF_VARIANTS, add_psrf_options, psrf_run,
     DATASETS, MODES, ROOT, build_train_command, protocol_summary, resolve_model,
 )
 
@@ -18,7 +18,7 @@ def parse_args():
     )
     p.add_argument("--model", required=True, help="e.g. UAFL, EMR-Diff, CLSNet, DRTNet, PSRF-DiffNet, PSRF-V3, PSRF-V4, PSRF-HIFTool, PSRT, MoG-DCN, ESFS, SA-RFM, PMI-RFCoNet, MoE-PNP or IR&ArF")
     p.add_argument("--psrf_variant", choices=PSRF_VARIANTS, help="Registered PSRF-V3 experiment")
-    add_psrf_width(p)
+    add_psrf_options(p)
     p.add_argument("--dataset", required=True, choices=DATASETS)
     p.add_argument("--mode", required=True, choices=MODES)
     p.add_argument("--device", default="cuda:0")
@@ -41,7 +41,7 @@ def parse_args():
 
 def main():
     args = parse_args()
-    adapter = psrf_run(resolve_model(args.model), args.psrf_variant, args.batch_size, args.psrf_width)
+    adapter = psrf_run(resolve_model(args.model), args.psrf_variant, args.batch_size, args.psrf_width, args.psrf_schedule)
     cmd = build_train_command(adapter, args.dataset, args.mode, args.device, args.batch_size,
                               epochs=args.epochs, resume=args.resume,
                               hidden_channels=args.hidden_channels, lr_override=args.lr,
