@@ -92,6 +92,69 @@ def evaluate(model, loader, device, p0, seed, limit, mode):
         print(f"{key:14} PSNR={meter.average()['PSNR']:.5f} SAM={meter.average()['SAM']:.5f}", flush=True)
 
 
+@torch.inference_mode()
+def audit_tiles(model, dataset, device, p0, seed, limit, split):
+    """Matched 64px tiles. GT-conditioned one-step probes are NOT benchmark scores."""
+    psrf.set_seed(seed)
+    model.eval()
+    size, scale = model.patch_size, model.scale_factor
+    count = dataset.patch_size // size
+    total = len(dataset) * count**2
+    if not total or dataset.patch_size % size:
+        raise ValueError("Expected nonempty splits with whole validation tiles")
+    indices = torch.linspace(0, total - 1, min(limit, total)).round().long().tolist()
+    scores, stats = MetricAverager(), MetricAverager()
+    for i in indices:
+        sample, tile = divmod(i, count**2)
+        row, col = divmod(tile, count)
+        item = dataset[sample]
+
+        def crop(name, side):
+            return item[name][None, :, row*side:(row+1)*side, col*side:(col+1)*side].to(device)
+
+        gt, msi = crop("gt", size), crop("hr_msi", size)
+        lr = crop("lr_hsi", size//scale)
+        local = p0.degrade(gt)
+        up = F.interpolate(lr, size=gt.shape[-2:], mode="bicubic", align_corners=False)
+        prior, _ = model.observation_prior(lr, msi)
+        fine, _ = model.frfb.fine_registration(prior, msi)
+        torch.manual_seed(seed+i)
+        native = model.predict(lr, msi)
+        torch.manual_seed(seed+i)
+        shifted = model.predict(lr, msi.roll(size//2, dims=-1))
+        torch.manual_seed(seed+i)
+        tile_first = model.predict(local, msi)
+        # Shifted MSI is paired with the same initial noise. No GT in either sampler.
+        torch.manual_seed(seed+i)
+        noise = torch.randn_like(gt)
+        t = torch.full((1,), model.num_timesteps-1, device=device, dtype=torch.long)
+        def one_step(source):
+            return model.frfb(prior, model.q_sample(source, t, noise), msi)[0]
+
+        oracle = one_step(gt)
+        observed = one_step(up)
+        predictions = {"bicubic": up, "fine": fine, "native": native, "shift_MSI": shifted,
+                       "tile_first": tile_first, "one_up": observed, "one_GT_DIAGNOSTIC": oracle}
+        for name, x in predictions.items():
+            scores.update({name+"_PSNR": calc_psnr(x, gt), name+"_SAM": calc_sam(x, gt)})
+
+        def rms(x):
+            return float(x.square().mean().sqrt())
+
+        # Least-squares multiplier for the learned correction, for diagnosis only.
+        residual, target = native - fine, gt - fine
+        stats.update(dict(gt_mean=gt.mean(), gt_std=gt.std(), zero_frac=(gt==0).float().mean(),
+                          sat_frac=(gt==1).float().mean(), msi_std=msi.std(),
+                          lr_boundary_rms=rms(local-lr), target_rms=rms(target),
+                          residual_rms=rms(residual), shift_MSI_rms=rms(shifted-native),
+                          residual_gain=(target*residual).sum()/residual.square().sum().clamp_min(1e-12)))
+    print(split, "sampled tiles", len(indices), "diagnostics only")
+    print(" ".join(f"{k}={v:.6g}" for k, v in stats.average().items()))
+    values = scores.average()
+    for name in predictions:
+        print(f"{name:18} PSNR={values[name+'_PSNR']:.4f} SAM={values[name+'_SAM']:.4f}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     ep.add_psrf_width(parser)
@@ -101,7 +164,11 @@ def main():
     parser.add_argument("--data_root", default="./data/raw")
     parser.add_argument("--max_samples", type=int, default=0, help="0 = entire validation split")
     parser.add_argument("--checkpoint", help="Optional trusted Registered checkpoint")
+    parser.add_argument("--audit_tiles", type=int, default=0,
+                        help="Instead compare N train and N validation tiles, including a GT-only diagnostic")
     opt = parser.parse_args()
+    if opt.audit_tiles < 0:
+        parser.error("--audit_tiles must be nonnegative")
     if opt.max_samples < 0:
         parser.error("--max_samples must be nonnegative")
     adapter = ep.psrf_run(ep.resolve_model(ep.PSRF_HIF), batch=opt.batch_size, width=opt.psrf_width)
@@ -133,6 +200,10 @@ def main():
         print(path.name, "epoch", state["epoch"]+1, "alpha_bar_T", float(model.alpha_bar[-1]))
         del state
         found = True
+        if opt.audit_tiles:
+            for split, dataset in (("train", train), ("validation", val)):
+                audit_tiles(model, dataset, device, p0, args.eval_seed, opt.audit_tiles, split)
+            continue
         for mode in ("native", "prior_start", "no_fine"):
             evaluate(model, loader, device, p0, args.eval_seed, opt.max_samples, mode)
     if not found:
