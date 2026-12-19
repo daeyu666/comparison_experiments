@@ -175,3 +175,38 @@ def test_model_padding_preserves_observed_pixels():
     assert lr.shape[-2:] == (16, 16) and hr.shape[-2:] == (48, 48)
     torch.testing.assert_close(lr[..., :8, :8], hsi)
     torch.testing.assert_close(hr[..., :24, :24], msi)
+
+
+def test_psrf_real_weights_are_separate_from_synthetic(tmp_path, monkeypatch):
+    monkeypatch.setattr(protocol, "ROOT", tmp_path)
+    method = protocol.PSRF_HIF
+    adapter = resolve_model(method)
+    assert adapter.folder == "PSRF-HIFTool/hiftool_b8"
+    weight(tmp_path, adapter.folder, "physical/Augsburg", "best.pth.tar")
+    assert not batch.discover(method, [tmp_path])
+    best = weight(tmp_path, method, REAL_CHECKPOINT_FAMILY, "best.pth.tar")
+    assert protocol.real_checkpoint_path(adapter) == best
+    assert [j.checkpoint for j in batch.discover(method, [tmp_path])] == [best]
+
+
+def test_psrf_wald_mask_and_sampling():
+    from comparison.real_augsburg.methods import build_model, training_loss
+
+    model = build_model(protocol.PSRF_HIF, "cpu")
+    assert model.network.scale == 3 and model.network.schedule == "cosine"
+    loss_fn = training_loss(protocol.PSRF_HIF)
+    lr, msi = torch.rand(1, 242, 8, 8), torch.rand(1, 4, 24, 24)
+    gt = torch.rand(1, 242, 24, 24)
+    mask = torch.ones(1, 1, 24, 24)
+    mask[..., :2, :] = 0
+    with torch.random.fork_rng(devices=[]):
+        state = torch.get_rng_state()
+        loss = loss_fn(model, lr, msi, gt, mask)
+        loss.backward()
+        assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in model.parameters())
+        torch.set_rng_state(state)
+        changed = gt.masked_fill(mask == 0, float("nan"))
+        torch.testing.assert_close(loss_fn(model, lr, msi, changed, mask), loss)
+        model.eval()
+        pred = model(torch.rand(1, 242, 16, 16), torch.rand(1, 4, 48, 48))
+        assert pred.shape == (1, 242, 48, 48) and torch.isfinite(pred).all()

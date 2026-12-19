@@ -228,9 +228,9 @@ _ADAPTERS = {
     ),
 }
 REAL_CLASSICAL_METHODS = ("CNMF", "HySure")
-REAL_NEW_NEURAL_METHODS = ("MoG-DCN", "PSRT", "ESFS", "M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM")
+REAL_NEW_NEURAL_METHODS = ("MoG-DCN", "PSRT", "ESFS", "M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", PSRF_HIF)
 REAL_METHODS = ("CNMF", "HySure", "MoG-DCN", "PSRT", "ESFS", "CLSNet", "EMR-Diff",
-                "M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "UAFL")
+                "M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "UAFL", PSRF_HIF)
 _REAL_SHARED_ENTRY = "comparison/real_augsburg/run.py"
 for _method in (*REAL_CLASSICAL_METHODS, *REAL_NEW_NEURAL_METHODS):
     _key = _method.lower()
@@ -763,23 +763,28 @@ REAL_QNR_SUPPORT_FRACTION = 0.01
 REAL_CHECKPOINT_FAMILY = "augsburg2_wald_center_holdout"
 
 
+def real_method_folder(adapter: ModelAdapter) -> str:
+    # hiftool_b8 is a synthetic x4 experiment, separate from the native x3 run.
+    return PSRF_HIF if adapter.canonical == PSRF_HIF else adapter.folder
+
+
 def real_checkpoint_dir(adapter: ModelAdapter) -> Path:
     return (
-        ROOT / "comparison" / adapter.folder
+        ROOT / "comparison" / real_method_folder(adapter)
         / "checkpoints" / REAL_CHECKPOINT_FAMILY
     )
 
 
 def real_log_dir(adapter: ModelAdapter) -> Path:
     return (
-        ROOT / "comparison" / adapter.folder
+        ROOT / "comparison" / real_method_folder(adapter)
         / "logs" / REAL_CHECKPOINT_FAMILY
     )
 
 
 def real_output_dir(adapter: ModelAdapter) -> Path:
     return (
-        ROOT / "comparison" / adapter.folder
+        ROOT / "comparison" / real_method_folder(adapter)
         / "outputs" / REAL_CHECKPOINT_FAMILY
     )
 
@@ -930,6 +935,8 @@ def real_protocol_summary(adapter=None, batch_size=None, *, hidden_channels=None
     )
     if adapter and adapter.canonical == "EMR-Diff":
         training += f", base_channels={validate_hidden_channels(hidden_channels)}"
+    if adapter and adapter.canonical == PSRF_HIF:
+        training += ", PSRF width=64, cosine, 8 steps"
     return (
         f"{REAL_SPLIT_PROTOCOL}; x3 Wald; test30={REAL_TEST_BBOX_30M}, "
         f"test10={REAL_TEST_BBOX_10M}, forbidden30={REAL_FORBIDDEN_BBOX_30M}; "

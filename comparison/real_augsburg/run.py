@@ -25,7 +25,7 @@ from comparison.real_augsburg.common import WaldCache, chw, predict_native_roi, 
 from comparison.real_augsburg.methods import architecture_id, build_model, classical_solver, training_loss
 from comparison.registered_fusion.runner import restore_rng, save_state, snapshot_rng
 from experiment_protocol import (
-    REAL_CLASSICAL_METHODS, REAL_EVAL_INTERVAL, REAL_EVAL_PATCH, REAL_EVAL_SEED,
+    PSRF_HIF, REAL_CLASSICAL_METHODS, REAL_EVAL_INTERVAL, REAL_EVAL_PATCH, REAL_EVAL_SEED,
     REAL_EPOCHS, REAL_LR, REAL_MIN_VALID_FRACTION, REAL_MONITOR, REAL_NATIVE_INFERENCE, REAL_NEW_NEURAL_METHODS,
     REAL_QNR_MIN_VALID_FRACTION, REAL_QNR_SUPPORT_FRACTION, REAL_QNR_WINDOW_HR,
     REAL_SAVE_INTERVAL, REAL_SEED,
@@ -134,6 +134,8 @@ def train(args, cache, adapter):
     settings = {k: getattr(args, k) for k in (
         "lr", "weight_decay", "batch_size", "seed", "num_workers", "monitor", "eval_interval",
     )}
+    if args.model == PSRF_HIF:
+        settings["eval_seed"] = args.eval_seed
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     start = 0
     best = math.inf if args.monitor == "ref_sam" else -math.inf
@@ -148,7 +150,7 @@ def train(args, cache, adapter):
     logs.mkdir(parents=True, exist_ok=True)
     write_json(paths / "run_protocol.json", {**metadata, **settings,
                "train_tiles": len(train_set.dataset), "validation_tiles": len(val_set.dataset)})
-    clip = {"PSRT": 10.0, "PMI-RFCoNet": 1.0}.get(args.model)
+    clip = {"PSRT": 10.0, "PMI-RFCoNet": 1.0, PSRF_HIF: 1.0}.get(args.model)
     for epoch in range(start + 1, args.epochs + 1):
         model.train()
         total = count = 0
@@ -169,7 +171,13 @@ def train(args, cache, adapter):
         improved = False
         if evaluate:
             model.eval()
-            scores = reference_metrics(model, val_set, cache, device)
+            if args.model == PSRF_HIF:
+                # Compare epochs with the same initial noise without changing training RNG.
+                with torch.random.fork_rng():
+                    torch.manual_seed(args.eval_seed)
+                    scores = reference_metrics(model, val_set, cache, device)
+            else:
+                scores = reference_metrics(model, val_set, cache, device)
             score = scores[args.monitor]
             improved = score < best if args.monitor == "ref_sam" else score > best
             if improved:

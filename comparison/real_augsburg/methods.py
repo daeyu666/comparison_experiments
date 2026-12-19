@@ -1,10 +1,12 @@
 """Model-specific Wald x3 interfaces, without changing the benchmark observations."""
 from importlib import import_module
+from types import SimpleNamespace
 
 from torch import nn
 from torch.nn import functional as F
 
 from comparison.UAFL.augsburg2_wald_common import masked_l1
+from experiment_protocol import PSRF_HIF, REAL_TRAIN_PATCH
 from .common import pad_pair
 
 HSI, MSI = 242, 4
@@ -47,7 +49,28 @@ class PMI_WaldAdapter(nn.Module):
         return self.network(lr, msi)[..., :h, :w]
 
 
+class PSRFWaldAdapter(nn.Module):
+    architecture_id = "PSRF-HIFTool-e7c015a6:wald_x3_w64_cosine8_grid8_v1"
+
+    def __init__(self):
+        super().__init__()
+        module = import_module("comparison.PSRF-DiffNet-V2.psrf_hiftool")
+        args = SimpleNamespace(n_timestep=8, psrf_width=64, psrf_schedule="cosine",
+                               scale_ratio=3, patch_size=REAL_TRAIN_PATCH)
+        self.network = module.RegisteredHIFTool(args, HSI, MSI)
+
+    def forward(self, lr, msi):
+        return self.network.predict(lr, msi)
+
+    def loss(self, lr, msi, gt, mask):
+        target = gt.masked_fill(mask <= 0.5, 0)
+        prediction, _, _ = self.network.cosine_prediction(target, lr, msi)
+        return masked_l1(prediction, target, mask)
+
+
 def build_model(method, device):
+    if method == PSRF_HIF:
+        return PSRFWaldAdapter().to(device)
     module = import_module(f"comparison.{method}.model")
     if method == "MoG-DCN":
         model = module.MoGDCN(HSI, MSI, scale=3)
@@ -69,6 +92,8 @@ def build_model(method, device):
 
 
 def architecture_id(method):
+    if method == PSRF_HIF:
+        return PSRFWaldAdapter.architecture_id
     module = import_module(f"comparison.{method}.model")
     name = getattr(module, "ARCHITECTURE_ID", "moe_pnp_dynamic_io_v1")
     variant = ("dyadic_proxy" if method in ("M2DTN", "MoE-PNP") else "native")
@@ -76,6 +101,8 @@ def architecture_id(method):
 
 
 def training_loss(method):
+    if method == PSRF_HIF:
+        return PSRFWaldAdapter.loss
     if method == "SA-RFM":
         return lambda model, lr, msi, gt, mask: model.flow_loss(lr, gt, msi, valid_mask=mask)[0]
     if method == "MoE-PNP":

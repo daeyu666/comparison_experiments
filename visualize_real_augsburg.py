@@ -14,7 +14,7 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent
 METHODS = ("CNMF", "HySure", "MoG-DCN", "PSRT", "ESFS", "CLSNet", "EMR-Diff",
-           "M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "ours")
+           "M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "PSRF-HIFTool", "ours")
 CACHE_NAME = "augsburg2_wald_center_holdout"
 
 

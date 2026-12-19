@@ -50,10 +50,10 @@ def test_all_twelve_share_stretch_and_overview_is_not_rewritten(tmp_path):
     argv = ["--results_root", str(root), "--wald_root", str(cache), "--output_dir", str(output)]
     assert batch.main(argv) == 0
     settings = json.loads((output / "visualization_provenance.json").read_text())
-    assert len(settings["results"]) == 12
+    assert len(settings["results"]) == len(batch.METHODS)
     assert all(row["status"] == "ok" for row in settings["results"])
     with (output / "visualization_summary.csv").open(encoding="utf-8-sig", newline="") as f:
-        assert len(list(csv.DictReader(f))) == 12
+        assert len(list(csv.DictReader(f))) == len(batch.METHODS)
     assert settings["inference_triggered_by_visualization"] is False
     assert settings["hsi_rgb_indices_0based"] == [43, 28, 10]
     legacy = batch.original_renderer()

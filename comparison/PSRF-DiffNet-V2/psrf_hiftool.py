@@ -4,7 +4,10 @@ import math
 import torch
 import torch.nn.functional as F
 
-from hiftool_psrf import PSRFDiffNet
+if __package__:
+    from .hiftool_psrf import PSRFDiffNet
+else:
+    from hiftool_psrf import PSRFDiffNet
 
 
 class RegisteredHIFTool(PSRFDiffNet):
@@ -49,13 +52,18 @@ class RegisteredHIFTool(PSRFDiffNet):
         self.posterior_coef1.copy_(beta * prev.sqrt() / (1 - bar))
         self.posterior_coef2.copy_((1 - prev) * alpha.sqrt() / (1 - bar))
 
-    def training_loss(self, target, lrhsi, hrmsi):
-        if self.schedule == "linear":
-            return super().training_loss(target, lrhsi, hrmsi)
+    def cosine_prediction(self, target, lrhsi, hrmsi):
+        """Return the differentiable x0 estimate before applying any loss mask."""
         prior, theta = self.observation_prior(lrhsi, hrmsi)
         t = torch.randint(0, self.num_timesteps, (target.shape[0],), device=target.device)
         state = self.q_sample(target, t, torch.randn_like(target))
         prediction, flow = self.frfb(prior, state, hrmsi)
+        return prediction, flow, theta
+
+    def training_loss(self, target, lrhsi, hrmsi):
+        if self.schedule == "linear":
+            return super().training_loss(target, lrhsi, hrmsi)
+        prediction, flow, theta = self.cosine_prediction(target, lrhsi, hrmsi)
         loss = F.l1_loss(prediction, target)
         identity = theta.new_tensor([[1, 0, 0], [0, 1, 0]])
         return loss, {

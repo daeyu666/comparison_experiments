@@ -18,17 +18,19 @@
 
 ```bash
 python train_real.py --model ESFS --device cuda:0
+python train_real.py --model PSRF-HIFTool --device cuda:0
 python train_real.py --model EMR-Diff --base_channels 128 --device cuda:0
 python train_real.py --model EMR-Diff --base_channels 128 --device cuda:0 --resume auto
 ```
 
 深度方法：MoG-DCN、PSRT、ESFS、CLSNet、EMR-Diff、M2DTN、PMI-RFCoNet、
-MoE-PNP、SA-RFM、UAFL。CNMF、HySure 直接求解，不跑训练。
+MoE-PNP、SA-RFM、UAFL、PSRF-HIFTool。CNMF、HySure 直接求解，不跑训练。
 权重目录为 `comparison/<Method>/checkpoints/augsburg2_wald_center_holdout/`。
 EMR-Diff 的默认宽度 64 保存 `best.pth.tar`，128 保存 `best_base128.pth.tar`，
 两者日志及 last 权重独立；HSI+MSI 扩散状态都是 246 通道。
 `--epochs` 允许先短跑；`--checkpoint_dir`、`--log_dir` 可隔离实验。
 
+- PSRF-HIFTool 使用原生 ×3、宽度 64、8 步 cosine 扩散。训练在有效像素上计算 x0 的 L1 损失，验证固定初始噪声，原尺度整块推理。单独训练 Wald 权重，不加载合成 ×4 的 hiftool_b8。
 - CLSNet、EMR-Diff、UAFL 继续使用原有 Wald 模型、损失和检查点验证。
 - MoG-DCN 的学习式空间算子使用 ×3 步长；ESFS、PSRT 按目标 MSI 尺寸工作。
 - PMI-RFCoNet 保留三层配准/融合，在 LR、2×LR 和原生 HR 特征网格之间转换。
@@ -56,6 +58,7 @@ python test_real.py --model all --device cuda:0 \
 
 # 只测一个宽度，或使用 --checkpoint 显式传入已验证的 Wald 权重
 python test_real.py --model EMR-Diff --base_channels 128 --device cuda:0
+python test_real.py --model PSRF-HIFTool --device cuda:0
 ```
 
 按方法名和真实 Wald 目录查找 `best*.pth.tar`（也接受 .pth、.pt）。同目录同宽度

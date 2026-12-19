@@ -14,6 +14,7 @@ import tempfile
 
 from emr_configuration import validate_hidden_channels
 from experiment_protocol import (
+    real_method_folder,
     REAL_CHECKPOINT_FAMILY, REAL_CLASSICAL_METHODS, REAL_METHODS, REAL_NATIVE_INFERENCE,
     REAL_QNR_MIN_VALID_FRACTION, REAL_QNR_SUPPORT_FRACTION, REAL_QNR_WINDOW_HR,
     REAL_SPLIT_PROTOCOL, REAL_TEST_BBOX_10M,
@@ -57,7 +58,7 @@ def discover(method, roots, *, width=None, allow_last=False):
     seen = set()
     jobs = []
     for root in roots:
-        for directory in method_checkpoint_dirs(root, adapter.folder):
+        for directory in method_checkpoint_dirs(root, real_method_folder(adapter)):
             selected = {}
             for file in sorted(directory.rglob("*")):
                 match = _WEIGHT.fullmatch(file.name)
