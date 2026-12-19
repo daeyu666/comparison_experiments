@@ -10,7 +10,11 @@ class RegisteredHIFTool(PSRFDiffNet):
     def __init__(self, args, hsi, msi):
         if args.n_timestep != 8:
             raise ValueError("PSRF-HIFTool requires 8 diffusion steps")
-        super().__init__(sf=args.scale_ratio, patch_size=args.patch_size,
+        width = getattr(args, "psrf_width", None) or 64
+        # Keep the exact architecture ID for existing upstream-width runs.
+        if width != 64:
+            self.architecture_id = f"{self.architecture_id}-w{width}"
+        super().__init__(width=width, sf=args.scale_ratio, patch_size=args.patch_size,
                          hsi_channel=hsi, msi_channel=msi, nonregistration_probability=0.0)
         self.in_ch_hsi, self.in_ch_msi = self.hsi_bands, self.msi_bands
         self.scale_factor = self.scale

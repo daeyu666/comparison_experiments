@@ -72,6 +72,16 @@ python test.py --model PSRF-HIFTool --dataset PaviaU --mode registered --device 
 若训练添加 `--batch_size 4`，续训和测试也要带该参数以选择 `hiftool_b4` 目录。
 不加载其他 PSRF 版本的权重。
 
+默认特征宽度为 64。可通过 `--psrf_width 96` 同时加宽 HIFTool 粗配准、精配准和融合分支。
+该实验从头训练，默认 batch 8 的运行目录为 `comparison/PSRF-HIFTool/hiftool_w96_b8/`。
+续训、诊断、Mixed 训练及测试均需保持相同宽度和 batch。省略宽度参数仍使用原版 64 的目录和权重。
+
+```bash
+python train.py --model PSRF-HIFTool --dataset Augsburg --mode registered --psrf_width 96 --device cuda:0
+python diagnose_psrf_hiftool.py --dataset Augsburg --psrf_width 96 --device cuda:0
+python test.py --model PSRF-HIFTool --dataset Augsburg --mode registered --psrf_width 96 --device cuda:0
+```
+
 已有同一数据集、同一 batch 的 HIFTool Registered 最佳权重时，直接运行第二阶段。
 
 ```bash

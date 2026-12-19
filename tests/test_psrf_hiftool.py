@@ -89,3 +89,24 @@ torch.manual_seed(8)
 assert out.shape == gt.shape and torch.isfinite(out).all()
 assert torch.equal(out, reference(lr, msi))
 """], cwd=ep.ROOT / "comparison/PSRF-DiffNet-V2", check=True)
+
+
+def test_width_isolation(tmp_path, monkeypatch):
+    monkeypatch.setattr(ep, "ROOT", tmp_path)
+    default = ep.resolve_model("PSRF-HIFTool")
+    wide = ep.psrf_run(default, batch=4, width=96)
+    assert ep.psrf_run(default, width=64).folder == default.folder
+    assert wide.folder == "PSRF-HIFTool/hiftool_w96_b4"
+    with pytest.raises(ValueError, match="psrf_width"):
+        ep.psrf_run(ep.resolve_model("PSRF-V4"), width=96)
+    for mode in ("registered", "mixed"):
+        ck = ep.checkpoint_path(wide, "Augsburg", mode)
+        ck.parent.mkdir(parents=True)
+        ck.touch()
+        ck.with_name("last.pth.tar").touch()
+        for cmd in (ep.build_train_command(wide, "Augsburg", mode, "cpu"),
+                    ep.build_train_command(wide, "Augsburg", mode, "cpu", resume="auto"),
+                    ep.build_test_command(wide, "Augsburg", mode, "cpu"),
+                    ep.build_test_command(wide, "Augsburg", mode, "cpu", legacy_single_seed=True)):
+            assert cmd[cmd.index("--psrf_width")+1] == "96"
+            assert "hiftool_w96_b4" in " ".join(cmd)

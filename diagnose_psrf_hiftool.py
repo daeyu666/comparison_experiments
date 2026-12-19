@@ -94,6 +94,7 @@ def evaluate(model, loader, device, p0, seed, limit, mode):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    ep.add_psrf_width(parser)
     parser.add_argument("--dataset", choices=ep.DATASETS, default="Augsburg")
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--batch_size", type=int, default=8)
@@ -103,7 +104,7 @@ def main():
     opt = parser.parse_args()
     if opt.max_samples < 0:
         parser.error("--max_samples must be nonnegative")
-    adapter = ep.psrf_run(ep.resolve_model(ep.PSRF_HIF), batch=opt.batch_size)
+    adapter = ep.psrf_run(ep.resolve_model(ep.PSRF_HIF), batch=opt.batch_size, width=opt.psrf_width)
     best = ep.checkpoint_path(adapter, opt.dataset, "registered")
     paths = [Path(opt.checkpoint)] if opt.checkpoint else [best, best.with_name("last.pth.tar")]
     history = ep.log_dir(adapter, opt.dataset, "registered") / "validation_history.csv"
@@ -116,7 +117,7 @@ def main():
             print(*(row.get(k, "-") for k in keys))
     args = psrf.parser().parse_args(["--dataset", opt.dataset, "--device", opt.device,
         "--data_root", opt.data_root, "--batch_size", str(opt.batch_size),
-        "--psrf_variant", "hiftool", "--n_timestep", "8", "--eval_seed", str(ep.EVAL_SEED)])
+        "--psrf_variant", "hiftool", "--psrf_width", str(adapter.psrf_width), "--n_timestep", "8", "--eval_seed", str(ep.EVAL_SEED)])
     device = psrf.resolve_device(args.device)
     train, val, _, info = psrf.build_datasets(psrf.build_shared_cfg(args), include_validation=True)
     print("train/val samples", len(train), len(val), "updates/epoch", math.ceil(len(train)/opt.batch_size))
