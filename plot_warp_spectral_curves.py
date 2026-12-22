@@ -15,12 +15,15 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent
 DATASETS = ("PaviaU", "CAVE")
-METHODS = ("M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "UAFL", "ours")
+METHODS = ("M2DTN", "PMI-RFCoNet", "MoE-PNP", "PSRF-DiffNet", "SA-RFM", "UAFL", "ours")
+# Use the paper name in figures and tables, and the trained adapter ID on disk.
+EXPORT_METHOD = {name: "PSRF-HIFTool" if name == "PSRF-DiffNet" else name for name in METHODS}
 STYLES = {
     "GT": dict(color="black", linestyle="-", linewidth=2.2, zorder=10),
     "M2DTN": dict(color="#0072B2", linestyle="-", linewidth=1.3),
     "PMI-RFCoNet": dict(color="#E69F00", linestyle="-", linewidth=1.5),
     "MoE-PNP": dict(color="#009E73", linestyle="-", linewidth=1.3),
+    "PSRF-DiffNet": dict(color="#7043B6", linestyle="-", linewidth=1.5),
     "SA-RFM": dict(color="#CC79A7", linestyle="-", linewidth=1.3),
     "UAFL": dict(color="#56B4E9", linestyle="-", linewidth=1.3),
     "ours": dict(color="#D55E00", linestyle="-", linewidth=2.0, zorder=9),
@@ -67,13 +70,13 @@ def spectral_heterogeneity(gt, radius=1, margin=8, dark_floor=0.01):
 
 def complete_samples(root, dataset):
     base = root / "raw" / dataset / "unregistered/warp"
-    available = {method: {p.name for p in (base / method).glob("*") if p.is_dir()
+    available = {method: {p.name for p in (base / EXPORT_METHOD[method]).glob("*") if p.is_dir()
                          and (p / "prediction.npy").is_file() and (p / "metadata.json").is_file()}
                  for method in METHODS}
     common = set.intersection(*(available[m] for m in METHODS))
     if not common:
         counts = ", ".join(f"{m}={len(available[m])}" for m in METHODS)
-        raise FileNotFoundError(f"{dataset}: no Warp sample shared by all six methods under {base}; {counts}. "
+        raise FileNotFoundError(f"{dataset}: no Warp sample shared by all {len(METHODS)} methods under {base}; {counts}. "
                                 "Run export_paper_predictions.py first; this script never infers missing results.")
     return base, sorted(common)
 
@@ -81,12 +84,18 @@ def complete_samples(root, dataset):
 def read_sample(root, base, dataset, sample):
     records = {}
     for method in METHODS:
-        path = base / method / sample / "metadata.json"
+        path = base / EXPORT_METHOD[method] / sample / "metadata.json"
         row = json.loads(path.read_text(encoding="utf-8"))
         identity = row["identity"]
-        expected = dict(dataset=dataset, group="unregistered", condition="warp", method=method, sample=sample)
+        expected = dict(dataset=dataset, group="unregistered", condition="warp", method=EXPORT_METHOD[method], sample=sample)
         if any(identity.get(key) != value for key, value in expected.items()):
             raise ValueError(f"Result is not the requested Warp sample: {path}")
+        if method == "PSRF-DiffNet":
+            options = identity.get("model_options", {})
+            if options.get("inference_mode") != "full_scene" or options.get("training_stage") != "mixed":
+                raise ValueError(f"Expected full-scene mixed PSRF results at {path}. "
+                                 "Rerun export_paper_predictions.py --groups unregistered "
+                                 "--methods PSRF-HIFTool --resume")
         records[method] = row
     first = records[METHODS[0]]
     input_path = (root / first["input_file"]).resolve()
@@ -155,7 +164,7 @@ def choose_pixel(root, dataset, args):
         raise ValueError(f"{dataset}: GT has no detectable local spectral heterogeneity")
     spectra, sources = {"GT": gt[:, r, c].astype(float)}, {}
     for method in METHODS:
-        path = base / method / sample / "prediction.npy"
+        path = base / EXPORT_METHOD[method] / sample / "prediction.npy"
         cube = np.load(path, mmap_mode="r", allow_pickle=False)
         if cube.shape != gt.shape:
             raise ValueError(f"Wrong prediction shape: {path}")
@@ -276,8 +285,9 @@ def main(argv=None):
         save_diagnostics(item, out)
         fig, axis = plt.subplots(figsize=(6.2, 4.0))
         draw_curves(axis, item, args.plot_type, args.x_axis)
-        axis.legend(ncol=3 if args.plot_type == "error" else 4, loc="lower center", bbox_to_anchor=(.5,1.12), fontsize=8, frameon=False)
-        fig.subplots_adjust(top=.73)
+        axis.legend(ncol=len(axis.lines), loc="lower center", bbox_to_anchor=(.5, 1.10),
+                    fontsize=7.5, handlelength=1.5, columnspacing=.85, handletextpad=.4, frameon=False)
+        fig.subplots_adjust(top=.79)
         stem = "spectral_absolute_error" if args.plot_type == "error" else "spectral_curves"
         save_figure(fig, out / stem)
         item["selected"].update(plot_type=args.plot_type, x_axis=args.x_axis)

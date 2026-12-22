@@ -26,11 +26,14 @@ def archive(root):
         (root / relative).parent.mkdir(parents=True)
         np.savez(root / relative, gt=gt, metadata=json.dumps(meta))
         for index, method in enumerate(curves.METHODS):
+            method = "PSRF-HIFTool" if method == "PSRF-DiffNet" else method
             dest = root / "raw" / dataset / "unregistered/warp" / method / sample
             dest.mkdir(parents=True)
             np.save(dest / "prediction.npy", gt * (1 + index / 100))
             row = dict(identity=dict(dataset=dataset, group="unregistered", condition="warp", method=method,
                                     sample=sample, checkpoint={}, seed=1234, input_sha256=hashes), input_file=relative)
+            if method == "PSRF-HIFTool":
+                row["identity"]["model_options"] = dict(inference_mode="full_scene", training_stage="mixed")
             (dest / "metadata.json").write_text(json.dumps(row))
 
 
@@ -78,6 +81,9 @@ def test_complete_warp_figures_and_csv(tmp_path):
         with (out / dataset / "absolute_errors.csv").open(encoding="utf-8-sig",newline="") as handle:
             errors=list(csv.DictReader(handle))
         assert len(errors)==bands
+        assert tuple(errors[0]) == ("band_1based", "wavelength_nm", *curves.METHODS)
+        assert tuple(rows[0])[4:7] == ("MoE-PNP", "PSRF-DiffNet", "SA-RFM")
+        assert float(rows[0]["PSRF-DiffNet"]) == pytest.approx(float(rows[0]["GT"]) * 1.03)
         for spectrum, error in zip(rows, errors):
             for method in curves.METHODS:
                 assert float(error[method]) == pytest.approx(abs(float(spectrum[method])-float(spectrum["GT"])))
@@ -96,7 +102,7 @@ def test_complete_warp_figures_and_csv(tmp_path):
     assert (out / "PaviaU/spectral_curves.svg").is_file()
     missing=tmp_path / "raw/CAVE/unregistered/warp/UAFL/jelly_beans__r192_c192/prediction.npy"
     missing.unlink()
-    with pytest.raises(FileNotFoundError,match="all six methods"):
+    with pytest.raises(FileNotFoundError,match="all 7 methods"):
         curves.complete_samples(tmp_path,"CAVE")
 
 
@@ -108,10 +114,22 @@ def test_error_lines_are_solid_and_use_exact_absolute_difference():
               selected=dict(dataset="CAVE",pixel_rc_0based=[10,20]))
     fig,axis=plt.subplots()
     curves.draw_curves(axis,data,x_axis="band")
-    assert len(axis.lines)==6
+    assert [line.get_label() for line in axis.lines] == [
+        "M2DTN", "PMI-RFCoNet", "MoE-PNP", "PSRF-DiffNet", "SA-RFM", "UAFL", "Ours"]
+    assert len({line.get_color() for line in axis.lines}) == 7
     assert all(line.get_linestyle()=="-" for line in axis.lines)
     for line in axis.lines:
         np.testing.assert_allclose(line.get_xdata(),[1,2,3])
         np.testing.assert_allclose(line.get_ydata(),[.2,0,.2])
     assert axis.get_ylim()[0]==0
     plt.close(fig)
+
+
+def test_reject_tiled_psrf(tmp_path):
+    archive(tmp_path)
+    path = tmp_path / "raw/PaviaU/unregistered/warp/PSRF-HIFTool/center/metadata.json"
+    row = json.loads(path.read_text())
+    del row["identity"]["model_options"]["inference_mode"]
+    path.write_text(json.dumps(row))
+    with pytest.raises(ValueError, match="full-scene mixed PSRF"):
+        curves.choose_pixel(tmp_path, "PaviaU", args())

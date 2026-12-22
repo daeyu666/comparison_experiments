@@ -13,8 +13,14 @@ python plot_warp_spectral_curves.py
 raw/<PaviaU或CAVE>/unregistered/warp/<方法>/<样本>/prediction.npy
 ```
 
-默认展示 GT、M2DTN、PMI-RFCoNet、MoE-PNP、SA-RFM、UAFL、Ours 的
-七条光谱强度曲线，全部使用不同颜色的实线，不使用虚线或点划线。
+PSRF-DiffNet 使用 `PSRF-HIFTool` 目录中的 mixed 整块推理结果。若尚未导出或仍是旧的分块结果，先补导出，再运行绘图命令。
+
+```bash
+python export_paper_predictions.py --datasets PaviaU CAVE --groups unregistered --methods PSRF-HIFTool --device cuda:0 --resume
+```
+
+默认展示 GT、M2DTN、PMI-RFCoNet、MoE-PNP、PSRF-DiffNet、SA-RFM、UAFL、Ours 的
+八条光谱强度曲线，全部使用不同颜色的实线，不使用虚线或点划线。
 不混入 registered 输入，也不包含仅适用于配准数据的对比方法。
 每个数据集只选一个像素，所有曲线都从同一参考坐标取值，不对任何方法
 单独配准或改变取样位置。横轴默认使用从 1 开始的波段编号，
@@ -45,7 +51,7 @@ PaviaU 使用已导出的正式中心测试块；CAVE 默认遍历已导出的�
 
 - `PaviaU_CAVE_warp_spectral_curves.png/.pdf/.svg`：两个数据集并列的光谱强度图。
 - `<数据集>/spectral_curves.png/.pdf/.svg`：单数据集光谱强度图。
-- `<数据集>/absolute_errors.csv`：波段编号、波长和六个方法的绝对误差。
+- `<数据集>/absolute_errors.csv`：波段编号、波长和七个方法的绝对误差。
 - `<数据集>/spectra.csv`：实际波长、GT 与全部方法的逐波段数值。
 - `<数据集>/selected_pixel_rgb.png`：GT RGB 中标出选点位置。
 - `<数据集>/gt_heterogeneity.npy`：GT 异质性分数图。
@@ -71,5 +77,5 @@ python plot_warp_spectral_curves.py --input_dir /path/to/paper_visualization \
   --output_dir /path/to/spectral_curves
 ```
 
-需安装 NumPy、Matplotlib、Pillow。若没有一个样本同时包含全部六个方法
+需安装 NumPy、Matplotlib、Pillow。若没有一个样本同时包含全部七个方法
 的 Warp 结果，脚本会列出各方法已有的样本数量并停止，不会静默省略曲线。
