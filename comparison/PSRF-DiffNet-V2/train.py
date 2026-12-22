@@ -72,7 +72,7 @@ def parser(stage: str = "registered"):
     p.add_argument("--eval_seed", type=int, default=1234)
     p.add_argument("--n_timestep", type=int, default=2000)
     p.add_argument("--grad_clip", type=float, default=1.0)
-    p.add_argument("--save_interval", type=int, default=20)
+    p.add_argument("--save_interval", type=int, default=5 if stage == "mixed" else 20)
     p.add_argument("--checkpoint_dir", default="")
     p.add_argument("--log_dir", default="")
     p.add_argument("--resume", default="")
@@ -226,6 +226,8 @@ def main(stage: str = "registered"):
             raise ValueError("PSRF V3 and V4 are Registered-only")
         if stage == "mixed" and not (args.init_checkpoint or args.resume):
             raise ValueError("Mixed PSRF-HIFTool requires a registered checkpoint or resume")
+        if stage == "mixed" and args.save_interval < 1:
+            raise ValueError("Mixed checkpoint interval must be positive")
         if not args.checkpoint_dir or not args.log_dir:
             raise ValueError("Use the root PSRF-V3/V4/HIFTool launcher with isolated run paths")
         args.grad_clip = 0.0 if args.psrf_variant == "noclip" else 1.0
@@ -393,28 +395,20 @@ def main(stage: str = "registered"):
                     writer.writeheader()
                 writer.writerow(row)
             print(f"VALIDATION {row}", flush=True)
-            if improved:
-                torch.save(
-                    checkpoint_payload(model, optimizer, epoch, best_psnr, bad_validations,
-                                       args, geometry_gen),
-                    checkpoint_dir / "best.pth.tar",
-                )
-            if args.early_stop_patience > 0 and bad_validations >= args.early_stop_patience:
-                print("Validation early stopping", flush=True)
-                torch.save(
-                    checkpoint_payload(model, optimizer, epoch, best_psnr, bad_validations,
-                                       args, geometry_gen),
-                    checkpoint_dir / "last.pth.tar",
-                )
-                break
-
-        # Save exact continuation state after every epoch so the root
-        # launcher can resume without silently losing recent optimizer/RNG state.
-        torch.save(
-            checkpoint_payload(model, optimizer, epoch, best_psnr, bad_validations,
-                               args, geometry_gen),
-            checkpoint_dir / "last.pth.tar",
-        )
+        # The payload uses a zero-based index. File names follow the displayed epoch.
+        state = checkpoint_payload(model, optimizer, epoch, best_psnr, bad_validations,
+                                   args, geometry_gen)
+        if do_eval and improved:
+            torch.save(state, checkpoint_dir / "best.pth.tar")
+        if stage == "mixed" and args.psrf_variant == "hiftool" and (epoch + 1) % args.save_interval == 0:
+            snapshot = checkpoint_dir / f"epoch_{epoch + 1}.pth.tar"
+            pending = snapshot.with_suffix(".tmp")
+            torch.save(state, pending)
+            pending.replace(snapshot)
+        torch.save(state, checkpoint_dir / "last.pth.tar")
+        if do_eval and args.early_stop_patience > 0 and bad_validations >= args.early_stop_patience:
+            print("Validation early stopping", flush=True)
+            break
 
 
 if __name__ == "__main__":

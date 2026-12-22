@@ -78,6 +78,17 @@ python test_warp_strength.py --datasets PaviaU --methods PSRF-HIFTool --device c
 五档都用同一份 mixed 权重（宽度 64、linear、8 步），沿用论文可视化的分块推理。
 同一测试块和 case 的五档共享重建随机种子。0 档使用配准观测，仍加载 mixed 权重。
 
+### 指定 PSRF-HIFTool 的 mixed 轮次
+
+```bash
+python test_warp_strength.py --datasets PaviaU CAVE --methods PSRF-HIFTool --epoch 50 --device cuda:0 --resume
+```
+
+轮次从 1 开始。新版 mixed 训练每 5 轮保存完整的 `epoch_50.pth.tar` 等快照。
+若旧训练只有 `best.pth.tar` 和 `last.pth.tar`，仅当内部轮次与请求一致时才能使用。
+指定 `--epoch 50` 时结果保存在 `outputs/warp_strength/epoch_50/summary.csv`，
+不影响默认 best 曲线。可以加 `--dry_run` 核对权重。
+
 ## 只重测 Ours（PaviaU 和 CAVE）
 
 ```bash

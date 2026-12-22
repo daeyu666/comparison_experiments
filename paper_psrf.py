@@ -4,9 +4,11 @@ from pathlib import Path
 from experiment_protocol import PSRF_HIF, checkpoint_path, resolve_model
 
 
-def paper_checkpoint(dataset, stage="mixed", weights_root=None):
+def paper_checkpoint(dataset, stage="mixed", weights_root=None, *, filename=None):
     adapter = resolve_model(PSRF_HIF)
     path = checkpoint_path(adapter, dataset, stage)
+    if filename is not None:
+        path = path.with_name(filename)
     if path.is_file() or weights_root is None:
         return path
     # Support copies of the entire run under the existing figure archive.
@@ -19,7 +21,30 @@ def paper_checkpoint(dataset, stage="mixed", weights_root=None):
     return path
 
 
-def paper_predictor(cfg, srf, device, *, initialized=False):
+def mixed_epoch_checkpoint(dataset, epoch, weights_root, override=None):
+    """Old runs may still retain the requested epoch in best or last."""
+    import torch
+
+    candidates = [Path(override)] if override else [
+        paper_checkpoint(dataset, weights_root=weights_root, filename=name)
+        for name in (f"epoch_{epoch}.pth.tar", "best.pth.tar", "last.pth.tar")
+    ]
+    available = []
+    for path in candidates:
+        if not path.is_file():
+            continue
+        state = torch.load(path, map_location="meta", weights_only=False)
+        actual = int(state["epoch"]) + 1
+        if state.get("method") != PSRF_HIF or state.get("training_stage") != "mixed" or state["args"]["dataset"] != dataset:
+            raise ValueError(f"Expected {dataset} mixed PSRF-HIFTool weights in {path}")
+        if actual == epoch:
+            return path.resolve()
+        available.append(f"{path.name}={actual}")
+    raise FileNotFoundError(f"No {dataset} mixed epoch {epoch} at {candidates[0]}. "
+                            f"Other saved epochs: {', '.join(available) or 'none'}")
+
+
+def paper_predictor(cfg, srf, device, *, initialized=False, expected_epoch=None):
     """Use the official tiled prediction path on the shared, prebuilt observations."""
     from test_fixed_deformation import _load_evaluator
 
@@ -32,7 +57,9 @@ def paper_predictor(cfg, srf, device, *, initialized=False):
     info = {"n_bands": srf.shape[1], "n_select_bands": srf.shape[0], "srf_weights": srf}
     model = evaluator.build_model(info, cfg, device)
     if not initialized:
-        evaluator.load_psrf_checkpoint(cfg.checkpoint, model, cfg, expected_stage=cfg.mode)
+        state = evaluator.load_psrf_checkpoint(cfg.checkpoint, model, cfg, expected_stage=cfg.mode)
+        if expected_epoch is not None and int(state["epoch"]) + 1 != expected_epoch:
+            raise ValueError(f"Loaded checkpoint does not match requested epoch {expected_epoch}")
     model.eval()
 
     def predict(lr, msi):

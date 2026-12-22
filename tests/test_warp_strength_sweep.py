@@ -78,7 +78,7 @@ def test_psrf_mixed_sweep_pairs_noise_and_resumes(monkeypatch, tmp_path):
                                     protocol={}, input_sha256="shared"))
     calls = []
 
-    def build(cfg, srf, device):
+    def build(cfg, srf, device, *, expected_epoch=None):
         assert cfg.mode == "mixed" and cfg.checkpoint == str(checkpoint)
         assert srf.shape == (2, 3)
 
@@ -102,3 +102,30 @@ def test_psrf_mixed_sweep_pairs_noise_and_resumes(monkeypatch, tmp_path):
     rows = json.loads((tmp_path / "rows.json").read_text())
     assert sorted(row["strength"] for row in rows) == list(STRENGTHS)
     assert all(row["status"] == "ok" and row["method"] == method for row in rows)
+
+
+def test_psrf_epoch_selection_and_isolation(tmp_path, monkeypatch):
+    import pytest
+    import experiment_protocol as protocol
+    import test_warp_strength as sweep
+    from paper_psrf import mixed_epoch_checkpoint
+
+    monkeypatch.setattr(protocol, "ROOT", tmp_path)
+    folder = tmp_path / "hiftool_b8/checkpoints/hsi_warp_final/PaviaU"
+    folder.mkdir(parents=True)
+    state = dict(method="PSRF-HIFTool", training_stage="mixed", args={"dataset": "PaviaU"})
+    for name, epoch in (("best", 7), ("last", 10), ("epoch_5", 5)):
+        torch.save(dict(state, epoch=epoch - 1), folder / f"{name}.pth.tar")
+    assert mixed_epoch_checkpoint("PaviaU", 5, tmp_path) == folder / "epoch_5.pth.tar"
+    assert mixed_epoch_checkpoint("PaviaU", 7, tmp_path) == folder / "best.pth.tar"
+    assert mixed_epoch_checkpoint("PaviaU", 10, tmp_path) == folder / "last.pth.tar"
+    with pytest.raises(FileNotFoundError):
+        mixed_epoch_checkpoint("PaviaU", 6, tmp_path)
+    with pytest.raises(FileNotFoundError):
+        mixed_epoch_checkpoint("PaviaU", 5, tmp_path, folder / "last.pth.tar")
+    args = sweep.parser(["--epoch", "5", "--output_dir", str(tmp_path)])
+    assert args.methods == ("PSRF-HIFTool",) and args.output_dir == tmp_path / "epoch_5"
+    with pytest.raises(SystemExit):
+        sweep.parser(["--epoch", "0"])
+    with pytest.raises(SystemExit):
+        sweep.parser(["--epoch", "5", "--methods", "ours"])

@@ -155,6 +155,8 @@ def worker(job):
                     device=str(device), torch_version=str(torch.__version__))
     if job["method"] == "ours" and job.get("diffusion_output") is not None:
         identity["diffusion_output"] = job["diffusion_output"]
+    if job.get("epoch") is not None:
+        identity["epoch"] = job["epoch"]
     completed, pending = [], []
     for level, alpha in enumerate(STRENGTHS):
         path = Path(job["result_dir"]) / f"strength_{alpha:.2f}.json"
@@ -186,7 +188,7 @@ def worker(job):
         if job["method"] == PSRF_HIF:
             # The paper adapter checks the mixed stage and the shared SRF fingerprint.
             from paper_psrf import paper_predictor
-            predict, _, details = paper_predictor(cfg, srf, device)
+            predict, _, details = paper_predictor(cfg, srf, device, expected_epoch=job.get("epoch"))
             audit_status = "exact"
             print(f"PSRF-HIFTool mixed: {details}", flush=True)
         else:
@@ -247,7 +249,8 @@ def save_csv(path, rows):
 def parser(argv):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--datasets", nargs="+", choices=DATASETS, default=("PaviaU",))
-    p.add_argument("--methods", nargs="+", choices=METHODS, default=METHODS)
+    p.add_argument("--methods", nargs="+", choices=METHODS)
+    p.add_argument("--epoch", type=int, help="One-based PSRF-HIFTool mixed epoch (default: best)")
     p.add_argument("--weights_root", type=Path, default=ROOT.parent / "模型权重")
     p.add_argument("--s2diff_root", type=Path, default=ROOT.parent / "S2Diff-MH")
     p.add_argument("--data_root", type=Path)
@@ -265,6 +268,13 @@ def parser(argv):
     p.add_argument("--resume", action="store_true")
     p.add_argument("--dry_run", action="store_true")
     args = p.parse_args(argv)
+    if args.epoch is not None:
+        if args.epoch < 1 or (args.methods is not None and args.methods != [PSRF_HIF]):
+            p.error("--epoch requires a positive epoch and PSRF-HIFTool alone")
+        args.methods = (PSRF_HIF,)
+        args.output_dir = args.output_dir / f"epoch_{args.epoch}"
+    elif args.methods is None:
+        args.methods = METHODS
     if min(args.cases, args.cpu_threads) < 1 or min(args.seed, args.eval_seed) < 0:
         p.error("cases/threads must be positive; seeds nonnegative")
     return args
@@ -328,6 +338,11 @@ def main(argv=None):
                         raise FileNotFoundError(f"Update S2Diff-MH checkout: {args.s2diff_root}")
                     paths, _, _ = ours_paths(job)
                     job["planned_weights"] = {role: str(path) for role, path in paths.items()}
+                elif args.epoch is not None:
+                    from paper_psrf import mixed_epoch_checkpoint
+                    job["epoch"] = args.epoch
+                    job["checkpoint"] = str(mixed_epoch_checkpoint(
+                        dataset, args.epoch, args.weights_root, checkpoints.get(f"{method}:{dataset}")))
                 else:
                     job["checkpoint"] = str(checkpoint_for(args.weights_root, method, "hsi_warp_final", dataset,
                                                           None, checkpoints.get(f"{method}:{dataset}")))
