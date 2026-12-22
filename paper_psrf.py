@@ -45,7 +45,7 @@ def mixed_epoch_checkpoint(dataset, epoch, weights_root, override=None):
 
 
 def paper_predictor(cfg, srf, device, *, initialized=False, expected_epoch=None):
-    """Use the official tiled prediction path on the shared, prebuilt observations."""
+    """Run one full-scene reconstruction on the shared observations."""
     from test_fixed_deformation import _load_evaluator
 
     evaluator = _load_evaluator(resolve_model("PSRF").folder)
@@ -65,7 +65,7 @@ def paper_predictor(cfg, srf, device, *, initialized=False, expected_epoch=None)
     def predict(lr, msi):
         return evaluator.predict(model, lr, msi)
 
-    details = dict(backbone_width=cfg.psrf_width, diffusion_steps=model.num_timesteps,
+    details = dict(inference_mode=model.inference_mode, backbone_width=cfg.psrf_width, diffusion_steps=model.num_timesteps,
                    schedule=model.schedule, training_batch=cfg.training_batch,
                    patch_size=model.patch_size, architecture_id=model.architecture_id)
     return predict, [model], details

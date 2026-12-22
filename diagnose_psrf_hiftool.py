@@ -1,7 +1,7 @@
 """Read-only Registered validation probes. Run from the repository root.
 
 No test scores or training changes. Only 'native' uses the official sampler
-without intervention. Other rows are paired diagnostics on the same tiles.
+without intervention. Other rows are paired diagnostics on the same inputs.
 """
 import argparse
 import csv
@@ -23,33 +23,33 @@ import train as psrf
 def probe(model, lr, msi, mode):
     # Use the actual upstream sampler. The first state is the same noise
     # realization in each paired run. Never use GT to construct a state.
-    tiles = {k: [] for k in ("bicubic", "coarse", "fine", "first")}
+    rows = {}
     step = 0
 
     def before(module, inputs):
         nonlocal step
-        initial = step % model.num_timesteps == 0
+        initial = step == 0
         step += 1
         if initial:
             prior, noise, guide = inputs
-            tiles["coarse"].append(prior)
+            rows["coarse"] = prior
             if mode == "prior_start":
                 a = model.alpha_bar[-1]
                 return prior, a.sqrt()*prior + (1-a).sqrt()*noise, guide
 
     def after(module, inputs, result):
-        if (step-1) % model.num_timesteps == 0:
-            tiles["first"].append(result[0])
+        if step == 1:
+            rows["first"] = result[0]
 
     def fine(module, inputs, result):
-        if (step-1) % model.num_timesteps == 0:
-            tiles["fine"].append(result[0])
+        if step == 1:
+            rows["fine"] = result[0]
         if mode == "no_fine":
             return inputs[0], result[1]
 
     handles = [
         model.coarse_registration.register_forward_pre_hook(
-            lambda module, inputs: tiles["bicubic"].append(inputs[0])),
+            lambda module, inputs: rows.update(bicubic=inputs[0])),
         model.frfb.register_forward_pre_hook(before),
         model.frfb.register_forward_hook(after),
         model.frfb.fine_registration.register_forward_hook(fine),
@@ -61,11 +61,8 @@ def probe(model, lr, msi, mode):
             handle.remove()
     if mode != "native":
         return {mode: pred}
-    # Shared validation uses 128x128 scenes with four nonoverlapping 64x64 tiles.
-    if msi.shape[-2:] != (2*model.patch_size,)*2 or any(len(v) != 4 for v in tiles.values()):
-        raise ValueError("Expected four nonoverlapping tiles in row-major order")
-    rows = {k: torch.cat([torch.cat(v[:2], -1), torch.cat(v[2:], -1)], -2)
-            for k, v in tiles.items()}
+    if step != model.num_timesteps or any(x.shape != pred.shape for x in rows.values()):
+        raise ValueError("Expected one full-scene diffusion trajectory")
     rows["native"] = pred
     return rows
 
@@ -94,26 +91,17 @@ def evaluate(model, loader, device, p0, seed, limit, mode):
 
 @torch.inference_mode()
 def audit_tiles(model, dataset, device, p0, seed, limit, split):
-    """Matched 64px tiles. GT-conditioned one-step probes are NOT benchmark scores."""
+    """Complete training or validation samples. GT-conditioned one-step probes are NOT benchmark scores."""
     psrf.set_seed(seed)
     model.eval()
-    size, scale = model.patch_size, model.scale_factor
-    count = dataset.patch_size // size
-    total = len(dataset) * count**2
-    if not total or dataset.patch_size % size:
-        raise ValueError("Expected nonempty splits with whole validation tiles")
+    total = len(dataset)
+    if not total:
+        raise ValueError("Expected nonempty split")
     indices = torch.linspace(0, total - 1, min(limit, total)).round().long().tolist()
     scores, stats = MetricAverager(), MetricAverager()
     for i in indices:
-        sample, tile = divmod(i, count**2)
-        row, col = divmod(tile, count)
-        item = dataset[sample]
-
-        def crop(name, side):
-            return item[name][None, :, row*side:(row+1)*side, col*side:(col+1)*side].to(device)
-
-        gt, msi = crop("gt", size), crop("hr_msi", size)
-        lr = crop("lr_hsi", size//scale)
+        item = dataset[i]
+        gt, msi, lr = (item[key][None].to(device) for key in ("gt", "hr_msi", "lr_hsi"))
         local = p0.degrade(gt)
         up = F.interpolate(lr, size=gt.shape[-2:], mode="bicubic", align_corners=False)
         prior, _ = model.observation_prior(lr, msi)
@@ -121,9 +109,9 @@ def audit_tiles(model, dataset, device, p0, seed, limit, split):
         torch.manual_seed(seed+i)
         native = model.predict(lr, msi)
         torch.manual_seed(seed+i)
-        shifted = model.predict(lr, msi.roll(size//2, dims=-1))
+        shifted = model.predict(lr, msi.roll(msi.shape[-1]//2, dims=-1))
         torch.manual_seed(seed+i)
-        tile_first = model.predict(local, msi)
+        sample_first = model.predict(local, msi)
         # Shifted MSI is paired with the same initial noise. No GT in either sampler.
         torch.manual_seed(seed+i)
         noise = torch.randn_like(gt)
@@ -134,7 +122,7 @@ def audit_tiles(model, dataset, device, p0, seed, limit, split):
         oracle = one_step(gt)
         observed = one_step(up)
         predictions = {"bicubic": up, "fine": fine, "native": native, "shift_MSI": shifted,
-                       "tile_first": tile_first, "one_up": observed, "one_GT_DIAGNOSTIC": oracle}
+                       "sample_first": sample_first, "one_up": observed, "one_GT_DIAGNOSTIC": oracle}
         for name, x in predictions.items():
             scores.update({name+"_PSNR": calc_psnr(x, gt), name+"_SAM": calc_sam(x, gt)})
 
@@ -148,7 +136,7 @@ def audit_tiles(model, dataset, device, p0, seed, limit, split):
                           lr_boundary_rms=rms(local-lr), target_rms=rms(target),
                           residual_rms=rms(residual), shift_MSI_rms=rms(shifted-native),
                           residual_gain=(target*residual).sum()/residual.square().sum().clamp_min(1e-12)))
-    print(split, "sampled tiles", len(indices), "diagnostics only")
+    print(split, "whole samples", len(indices), "diagnostics only")
     print(" ".join(f"{k}={v:.6g}" for k, v in stats.average().items()))
     values = scores.average()
     for name in predictions:
@@ -165,7 +153,7 @@ def main():
     parser.add_argument("--max_samples", type=int, default=0, help="0 = entire validation split")
     parser.add_argument("--checkpoint", help="Optional trusted Registered checkpoint")
     parser.add_argument("--audit_tiles", type=int, default=0,
-                        help="Instead compare N train and N validation tiles, including a GT-only diagnostic")
+                        help="Instead compare N train and N complete validation samples, including a GT-only diagnostic")
     opt = parser.parse_args()
     if opt.audit_tiles < 0:
         parser.error("--audit_tiles must be nonnegative")

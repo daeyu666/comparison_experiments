@@ -66,7 +66,7 @@ def test_retry_ours_preserves_other_rows(tmp_path, monkeypatch):
     assert (new["method"], new["status"], new["params_M"]) == ("ours", "ok", "2.0")
 
 
-def test_psrf_counts_one_model_and_all_four_tiles():
+def test_psrf_counts_one_model_and_one_full_scene():
     import subprocess
     import sys
     subprocess.run([sys.executable, "-c", """
@@ -80,8 +80,11 @@ predict, modules, details = b.initialized_baseline(
 assert b.parameter_count(modules) == 1402142
 assert details['diffusion_steps'] == 8 and details['backbone_width'] == 64
 assert details['schedule'] == 'linear' and details['training_batch'] == 8
-calls = []
-modules[0].frfb.register_forward_hook(lambda m, args, out: calls.append(1))
+assert details['inference_mode'] == 'full_scene' and details['patch_size'] == 64
+calls, coarse = [], []
+modules[0].coarse_registration.register_forward_hook(lambda m, args, out: coarse.append(args[0].shape))
+modules[0].frfb.register_forward_hook(lambda m, args, out: calls.append(args[1].shape))
 out = predict(torch.rand(b.LR_SHAPE), torch.rand(b.MSI_SHAPE))
-assert out.shape == b.OUT_SHAPE and torch.isfinite(out).all() and len(calls) == 32
+assert out.shape == b.OUT_SHAPE and torch.isfinite(out).all()
+assert coarse == [b.OUT_SHAPE] and calls == [b.OUT_SHAPE] * 8
 """], cwd=benchmark.ROOT, check=True)

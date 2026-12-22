@@ -96,7 +96,10 @@ def test_psrf_mixed_sweep_pairs_noise_and_resumes(monkeypatch, tmp_path):
     sweep.worker(job)
     assert calls == [(a, seed) for a in STRENGTHS for seed in (1234, 10410)]
     calls.clear()
-    (tmp_path / "results/strength_0.50.json").unlink()
+    legacy = tmp_path / "results/strength_0.50.json"
+    saved = json.loads(legacy.read_text())
+    assert saved["identity"].pop("inference_mode") == "full_scene"
+    sweep.write_json(legacy, saved)
     sweep.worker(job)
     assert calls == [(0.5, 1234), (0.5, 10410)]
     rows = json.loads((tmp_path / "rows.json").read_text())

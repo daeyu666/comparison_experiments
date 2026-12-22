@@ -111,6 +111,7 @@ def checkpoint_payload(model, optimizer, epoch, best, bad, args, geometry_gen):
         "n_timestep": model.num_timesteps,
         "sensor_fingerprint": getattr(model, "sensor_fingerprint", None),
         "training_stage": args.stage,
+        "validation_inference": getattr(model, "inference_mode", "tiled"),
         "registered_probability": 1.0 if args.stage == "registered" else args.registered_probability,
         "model": model.state_dict(),
         "optimizer": optimizer.state_dict(),
@@ -271,6 +272,19 @@ def main(stage: str = "registered"):
         start_epoch = int(state["epoch"]) + 1
         best_psnr = float(state["best_psnr"])
         bad_validations = int(state.get("bad_validations", 0))
+        if (args.psrf_variant == "hiftool" and start_epoch < args.epochs
+                and state.get("validation_inference") != model.inference_mode):
+            # A tiled PSNR cannot serve as the comparison threshold for full scenes.
+            best_path = checkpoint_dir / "best.pth.tar"
+            if best_path.is_file():
+                load_checkpoint(best_path, model, args, expected_stage=stage)
+                reg, warp = evaluate(model, val_loader, device, p0, args)
+                best_psnr = float((warp if stage == "mixed" else reg)["PSNR"])
+                model.load_state_dict(state["model"], strict=True)
+                print(f"Full-scene validation of previous best: {best_psnr:.6f}", flush=True)
+            else:
+                best_psnr = -float("inf")
+            bad_validations = 0
         _restore_rng(state["rng"], geometry_gen)
         del state
     elif stage == "mixed":
@@ -305,7 +319,7 @@ def main(stage: str = "registered"):
         protocol.update(upstream_revision=model.upstream_revision, schedule=model.schedule,
                         alpha_bar_T=float(model.alpha_bar[-1]),
                         nonregistration_probability=model.nonregistration_probability,
-                        beta_end=float(model.betas[-1]), tile_overlap=0)
+                        beta_end=float(model.betas[-1]), inference_mode=model.inference_mode)
     elif args.psrf_variant:
         protocol.update(beta_end=float(model.betas[-1]), tile_overlap=model.overlap,
                         terminal="noised_bicubic" if model.warm_terminal else "gaussian",

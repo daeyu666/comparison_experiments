@@ -155,6 +155,8 @@ def worker(job):
                     device=str(device), torch_version=str(torch.__version__))
     if job["method"] == "ours" and job.get("diffusion_output") is not None:
         identity["diffusion_output"] = job["diffusion_output"]
+    if job["method"] == PSRF_HIF:
+        identity["inference_mode"] = "full_scene"
     if job.get("epoch") is not None:
         identity["epoch"] = job["epoch"]
     completed, pending = [], []
@@ -162,6 +164,11 @@ def worker(job):
         path = Path(job["result_dir"]) / f"strength_{alpha:.2f}.json"
         if job["resume"] and path.is_file():
             saved = json.loads(path.read_text(encoding="utf-8"))
+            if job["method"] == PSRF_HIF and saved["identity"] == {
+                    k: v for k, v in identity.items() if k != "inference_mode"}:
+                # Pre-migration PSRF runs stitched four tiles. Never reuse those scores.
+                pending.append((level, alpha, path))
+                continue
             if saved["identity"] != identity:
                 raise ValueError(f"Different inputs/checkpoints/settings at {path}; use a new --output_dir")
             completed.append(saved["row"])

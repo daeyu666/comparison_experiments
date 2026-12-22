@@ -195,6 +195,9 @@ def main(argv=None):
                 continue
             if args.methods and identity["method"] not in args.methods:
                 continue
+            if (identity["method"] == "PSRF-HIFTool" and
+                    identity.get("model_options", {}).get("inference_mode") != "full_scene"):
+                raise ValueError("Tiled PSRF results: rerun export_paper_predictions.py --methods PSRF-HIFTool --groups unregistered --resume")
             input_path = (root / row["input_file"]).resolve()
             sample = identity["sample"]
             if sample not in settings:

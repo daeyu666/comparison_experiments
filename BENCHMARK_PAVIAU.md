@@ -116,5 +116,5 @@ python benchmark_paviau.py --methods PSRF-HIFTool --device cuda:0 --keep_other_r
 
 默认加载 `comparison/PSRF-HIFTool/hiftool_b8/checkpoints/hsi_warp_final/PaviaU/best.pth.tar`。
 若原表使用初始化权重，继续加 `--no_checkpoints`。首次建表需省略 `--keep_other_results`。
-沿用共享的 128×128 配准输入，按测试入口分成四个 64×64 块，每块运行 8 步线性扩散。
-共享参数只计一次，FLOPs 与耗时覆盖四个块和拼接，未计入密集运算估算的算子见 CSV。
+沿用共享的 128×128 配准输入，整块执行一次粗配准和 8 步线性扩散。
+共享参数只计一次，FLOPs 与耗时覆盖完整推理，未计入密集运算估算的算子见 CSV。

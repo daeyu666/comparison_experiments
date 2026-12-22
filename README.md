@@ -54,7 +54,7 @@ PaviaU / Houston13 / Chikusei / CAVE / Botswana / Augsburg
 固定使用 [Caoxuheng/HIFtool 的 PSRFDiff](https://github.com/Caoxuheng/HIFtool/tree/e7c015a6c1b4dfabe75a0a2d852eee59e5b55ce4/Networks/PSRFDiff)。
 [上游源码与 MIT 许可证](comparison/PSRF-DiffNet-V2/hiftool_psrf/) 随仓库提供，无需另行下载。
 [适配器](comparison/PSRF-DiffNet-V2/psrf_hiftool.py) 使用数据集实际通道数和统一 4× 退化，
-训练块 64×64，验证和测试按 64×64 无重叠分块。Registered 关闭上游随机仿射增强。
+训练块仍为 64×64，验证和测试对每个 128×128 样本整块推理，保留 16×16 粗配准网格。Registered 关闭上游随机仿射增强。
 保留上游 64 通道、6 个残差块、L1 和 8 步采样（高斯初始状态，后续使用后验均值）。
 这是第三方改版，实验中应与原论文实现分开标注。
 
@@ -107,7 +107,9 @@ Mixed 训练默认 600 epoch，从 Registered 最佳权重初始化并重建 Ada
 每个样本以 10% 概率保持配准，90% 概率先形变 HR-HSI 再退化，HR-MSI 保持不变。
 两阶段均关闭 HIFTool 内部随机仿射，避免叠加形变。按 `warp_PSNR` 选权重，日志位于
 `logs/hsi_warp_final/PaviaU/validation_history.csv`。Mixed 测试使用该阶段最佳权重，
-测一次 Registered 和 10 个几何种子各 10 个形变，结果见运行目录下 `outputs/multiseed_deformation/PaviaU/`。
+测一次 Registered 和 10 个几何种子各 10 个形变，结果见运行目录下 `outputs/multiseed_deformation/PaviaU/` 的 `_full_scene` 子目录。
+已有权重可直接复测。旧 best 由分块验证选出，复测不会重新选择历史权重。
+形变强度、可视化导出和复杂度测试均对完整样本执行一次粗配准和 8 步扩散。
 
 统一 4× 合成实验支持 `PaviaU`、`Houston13`、`Chikusei`、`CAVE`、`Botswana`、`Augsburg`。
 准备好数据及传感器文件后只需更换 `--dataset`，每个数据集独立训练两阶段。此入口不适用于 Augsburg 真实 3×。

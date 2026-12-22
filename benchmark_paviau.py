@@ -29,7 +29,7 @@ FIELDS = (
     "flops", "FLOPs_G", "flops_status", "latency_ms_median", "latency_ms_mean",
     "latency_ms_std", "device", "hardware", "cpu_threads", "precision", "warmup", "repeats", "seed",
     "input_sha256", "diffusion_output", "diffusion_steps", "geometry_steps", "ode_steps", "backbone_width",
-    "checkpoint", "flops_uncounted_ops", "error",
+    "checkpoint", "inference_mode", "flops_uncounted_ops", "error",
 )
 
 
@@ -337,7 +337,7 @@ def benchmark_baseline(args):
         raise RuntimeError(f"No parameter modules exposed for {method}")
     runtime(device, args.cpu_threads, args.seed)
     row = measure(lambda: predict(lr, msi), modules, device, **options)
-    for key in ("diffusion_steps", "ode_steps", "backbone_width"):
+    for key in ("diffusion_steps", "ode_steps", "backbone_width", "inference_mode"):
         if key in details:
             row[key] = details[key]
     return row

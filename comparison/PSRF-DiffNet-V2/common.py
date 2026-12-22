@@ -163,5 +163,12 @@ def build_model(info, args, device):
 
 def predict(model, lr_hsi, hr_msi):
     model.eval()
+    if getattr(model, "inference_mode", None) == "full_scene":
+        # Keep the trained registration grid. The sampler follows the actual MSI extent.
+        scale = model.scale_factor
+        if (lr_hsi.ndim != 4 or hr_msi.ndim != 4 or lr_hsi.shape[0] != hr_msi.shape[0]
+                or tuple(n * scale for n in lr_hsi.shape[-2:]) != hr_msi.shape[-2:]):
+            raise ValueError("Expected paired BCHW tensors with matching LR/HR spatial scale")
+        return model.super_resolution(hr_msi, lr_hsi)
     return infer_scene_tiled(model, hr_msi, lr_hsi, model.patch_size, model.scale_factor,
                              overlap=getattr(model, "overlap", 0))

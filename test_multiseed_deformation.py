@@ -76,6 +76,8 @@ def main(argv=None):
     if not args.output_dir:
         tag = hashlib.sha256(",".join(map(str, args.geometry_seeds)).encode()).hexdigest()[:8]
         name = f"mixed_{len(args.geometry_seeds)}seeds_{args.cases}cases_{tag}_eval{args.eval_seed}{variant_suffix(args.hidden_channels)}"
+        if adapter.canonical == PSRF_HIF:
+            name += "_full_scene"
         if args.max_samples:
             name += f"_SMOKE{args.max_samples}"
         args.output_dir = str(ROOT / "comparison" / adapter.folder / "outputs" / "multiseed_deformation" / args.dataset / name)

@@ -209,6 +209,7 @@ def _psrf(args):
         "hsi_channels": state.get("hsi_channels"),
         "msi_channels": state.get("msi_channels"),
         "sample_steps": model.num_timesteps,
+        **({"inference_mode": model.inference_mode} if hasattr(model, "inference_mode") else {}),
         "sampler": getattr(model, "sampler", "DDPM"),
         "sensor_fingerprint": state.get("sensor_fingerprint"),
         "registered_probability": state.get("registered_probability"),

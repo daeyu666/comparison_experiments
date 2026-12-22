@@ -75,7 +75,7 @@ python test_warp_strength.py --datasets PaviaU --methods PSRF-HIFTool --device c
 同时测 CAVE 时改用 `--datasets PaviaU CAVE`。优先读取
 `comparison/PSRF-HIFTool/hiftool_b8/checkpoints/hsi_warp_final/<数据集>/best.pth.tar`，
 也支持 `--weights_root` 下的 `hiftool_b8/checkpoints/hsi_warp_final/<数据集>/best.pth.tar`。
-五档都用同一份 mixed 权重（宽度 64、linear、8 步），沿用论文可视化的分块推理。
+五档都用同一份 mixed 权重（宽度 64、linear、8 步），每个测试块整块推理。使用 `--resume` 时，若其他设置一致，旧的分块结果自动重算。
 同一测试块和 case 的五档共享重建随机种子。0 档使用配准观测，仍加载 mixed 权重。
 
 ### 指定 PSRF-HIFTool 的 mixed 轮次

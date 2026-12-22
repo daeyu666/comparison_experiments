@@ -172,7 +172,7 @@ CAVE 默认仍是每个测试场景中心 128×128，可通过 `--cave_crop` 保
 在 comparison_experiments 根目录执行。每个数据集默认使用
 `comparison/PSRF-HIFTool/hiftool_b8/checkpoints/hsi_warp_final/<数据集>/best.pth.tar`。
 若本地没有该文件，也可把完整的 `hiftool_b8` 目录放在 `--weights_root` 下。
-默认宽度 64、训练 batch 8、8 步线性调度。两种观测共用同一个 Mixed 检查点和配对噪声。
+默认宽度 64、训练 batch 8、8 步线性调度，每个 128×128 测试块整块推理。相同输入和权重下，`--resume` 会重新导出旧的分块结果。两种观测共用同一个 Mixed 检查点和配对噪声。
 载入时检查训练阶段、网络版本、传感器指纹和数据集。旧版 PSRF-V2 和余弦调度权重不可替代。
 
 ```bash

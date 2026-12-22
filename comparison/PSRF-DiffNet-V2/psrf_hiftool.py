@@ -12,6 +12,7 @@ else:
 
 class RegisteredHIFTool(PSRFDiffNet):
     architecture_id = "PSRF-HIFTool-e7c015a6-8steps"
+    inference_mode = "full_scene"
     sampler = "HIFTool Gaussian start, posterior mean"
     upstream_revision = "e7c015a6c1b4dfabe75a0a2d852eee59e5b55ce4"
 

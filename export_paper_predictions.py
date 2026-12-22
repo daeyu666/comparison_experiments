@@ -423,10 +423,16 @@ def export_worker(job):
                                     seed=job["seed"], input_sha256=sample["tensor_sha256"])
                     meta_file = dest / "metadata.json"
                     if job["resume"] and meta_file.is_file() and all((dest / n).is_file() for n in ARRAYS):
-                        if json.loads(meta_file.read_text(encoding="utf-8"))["identity"] != identity:
+                        saved = json.loads(meta_file.read_text(encoding="utf-8"))["identity"]
+                        if saved == identity:
+                            done += 1
+                            continue
+                        # Auto-migrate only if tiling is the sole difference.
+                        legacy = dict(identity, model_options={k: v for k, v in model_options.items()
+                                                               if k != "inference_mode"})
+                        if method != "PSRF-HIFTool" or saved != legacy:
                             raise ValueError(f"Cannot resume with different inputs/weights: {dest}")
-                        done += 1
-                        continue
+                        print(f"Replacing tiled PSRF prediction: {dest}", flush=True)
                     lr = input_file[f"lr_{condition}"]
                     # For stochastic methods, use paired random draws across conditions.
                     torch.manual_seed(job["seed"])

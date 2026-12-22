@@ -153,6 +153,7 @@ def main(argv=None):
         "sensor_fingerprint": state.get("sensor_fingerprint"),
         "sampler": getattr(model, "sampler", "DDPM"),
         "sample_steps": model.num_timesteps,
+        "inference_mode": getattr(model, "inference_mode", "tiled"),
         "registered": average(registered_rows),
         "warp": average(warp_rows),
         "per_case": per_case,
