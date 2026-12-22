@@ -13,9 +13,11 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from experiment_protocol import PSRF_HIF
+
 ROOT = Path(__file__).resolve().parent
 DATASETS = ("PaviaU", "Houston13", "Chikusei", "CAVE", "Botswana", "Augsburg")
-METHODS = ("M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "UAFL", "ours")
+METHODS = ("M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "UAFL", PSRF_HIF, "ours")
 STRENGTHS = (0.0, 0.25, 0.5, 0.75, 1.0)
 METRICS = ("PSNR", "SAM", "RMSE", "ERGAS", "SSIM", "CC")
 PROTOCOL = "paired-random-warp-strength-v1"
@@ -173,7 +175,6 @@ def worker(job):
         # Always use the full nonregistration pipeline, also at alpha=0.
         predict = predictors["warp"]
     else:
-        from test_fixed_deformation import MODEL_BUILDERS
         cfg = model_args(job["dataset"], job["data_root"], str(device), job["seed"])
         cfg.mode, cfg.checkpoint, cfg.hidden_channels, cfg.eval_seed = "mixed", job["checkpoint"], None, job["eval_seed"]
         if job["method"] in SRF_CHECKED:
@@ -182,9 +183,17 @@ def worker(job):
             if audit_status not in ("exact", "roundoff"):
                 raise ValueError(f"SRF audit {audit_status}; see SRF_AUDIT")
             cfg._verified_shared_srf = (report["checkpoint_sha256"], report["shared_sha256"])
-        test, predict, _, _, _ = MODEL_BUILDERS[job["method"]](cfg)
-        if not np.array_equal(np.asarray(test.srf_weights), srf):
-            raise ValueError("Model SRF differs from the common observation SRF")
+        if job["method"] == PSRF_HIF:
+            # The paper adapter checks the mixed stage and the shared SRF fingerprint.
+            from paper_psrf import paper_predictor
+            predict, _, details = paper_predictor(cfg, srf, device)
+            audit_status = "exact"
+            print(f"PSRF-HIFTool mixed: {details}", flush=True)
+        else:
+            from test_fixed_deformation import MODEL_BUILDERS
+            test, predict, _, _, _ = MODEL_BUILDERS[job["method"]](cfg)
+            if not np.array_equal(np.asarray(test.srf_weights), srf):
+                raise ValueError("Model SRF differs from the common observation SRF")
     devices = [] if device.type != "cuda" else [device.index if device.index is not None else torch.cuda.current_device()]
     for level, alpha, path in pending:
         totals = np.zeros((job["cases"], len(METRICS)), dtype=np.float64)

@@ -7,7 +7,7 @@ python test_warp_strength.py --device cuda:0 --resume
 ```
 
 默认仅测试 PaviaU 的完整正式测试集，以及 M2DTN、PMI-RFCoNet、
-MoE-PNP、SA-RFM、UAFL、ours。每个方法只读取一组混合训练权重，
+MoE-PNP、SA-RFM、UAFL、PSRF-HIFTool、ours。每个方法只读取一组混合训练权重，
 五档测试不重新训练。共同父目录的归档路径沿用可视化脚本：
 `模型权重/<方法>-checkpoints/hsi_warp_final/<数据集>/best.pth.tar`。
 ours 沿用 `S2Diff-MH-checkpoints`（也接受 `ours-checkpoints`）及
@@ -42,7 +42,7 @@ Refiner，不依据真实强度绕过几何估计。
 预测，SSIM 为全局统计版本。
 
 统一表格：`outputs/warp_strength/summary.csv`，一行对应一个数据集、方法、
-强度，默认共 6 个方法×5 档强度=30 行。包含 PSNR、SAM、RMSE、ERGAS、SSIM、CC
+强度，默认共 7 个方法×5 档强度=35 行。包含 PSNR、SAM、RMSE、ERGAS、SSIM、CC
 及各自标准差、样本数、随机种子、权重路径及哈希、输入哈希、状态及错误。
 失败行不填虚假指标，其余方法继续测试。日志位于 `logs/<数据集>/<方法>.log`，
 每档 JSON 位于 `results/<数据集>/<方法>/`。
@@ -65,6 +65,18 @@ python test_warp_strength.py --datasets PaviaU --methods SA-RFM --device cuda:0 
 `--checkpoint 方法:数据集=/path/to/weights` 覆盖单个比较方法的权重，
 `--training_srf 方法:数据集=/path/to/matrix.npy` 核对旧版 SRF。
 修改 cases/seed/eval_seed 时请使用新输出目录，避免混用不同实验设置。
+
+## 只补测 PSRF-HIFTool
+
+```bash
+python test_warp_strength.py --datasets PaviaU --methods PSRF-HIFTool --device cuda:0 --resume
+```
+
+同时测 CAVE 时改用 `--datasets PaviaU CAVE`。优先读取
+`comparison/PSRF-HIFTool/hiftool_b8/checkpoints/hsi_warp_final/<数据集>/best.pth.tar`，
+也支持 `--weights_root` 下的 `hiftool_b8/checkpoints/hsi_warp_final/<数据集>/best.pth.tar`。
+五档都用同一份 mixed 权重（宽度 64、linear、8 步），沿用论文可视化的分块推理。
+同一测试块和 case 的五档共享重建随机种子。0 档使用配准观测，仍加载 mixed 权重。
 
 ## 只重测 Ours（PaviaU 和 CAVE）
 

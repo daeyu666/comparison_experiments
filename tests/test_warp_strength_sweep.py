@@ -58,3 +58,47 @@ def test_csv_keeps_existing_unselected_rows(tmp_path):
     assert len(saved) == 2
     assert {r["status"] for r in saved} == {"ok", "failed"}
     assert all(not r["PSNR"] for r in saved)
+
+
+def test_psrf_mixed_sweep_pairs_noise_and_resumes(monkeypatch, tmp_path):
+    import json
+    import paper_psrf
+    import test_warp_strength as sweep
+
+    method = "PSRF-HIFTool"
+    assert method in sweep.parser([]).methods
+    checkpoint = tmp_path / "best.pth.tar"
+    checkpoint.write_bytes(b"test")
+    sample = tmp_path / "sample.npz"
+    obs = np.stack([np.full((2, 3, 4, 4), a, np.float32) for a in STRENGTHS])
+    np.savez(sample, gt=np.ones((3, 16, 16), np.float32),
+             hr_msi=np.ones((2, 16, 16), np.float32), observations=obs)
+    manifest = tmp_path / "manifest.json"
+    sweep.write_json(manifest, dict(paths=[str(sample)], patches=1, srf=[[1, 0, 0], [0, 1, 0]],
+                                    protocol={}, input_sha256="shared"))
+    calls = []
+
+    def build(cfg, srf, device):
+        assert cfg.mode == "mixed" and cfg.checkpoint == str(checkpoint)
+        assert srf.shape == (2, 3)
+
+        def predict(lr, msi):
+            calls.append((lr.mean().item(), torch.initial_seed()))
+            return torch.rand(1, 3, 16, 16)
+
+        return predict, [], {}
+
+    monkeypatch.setattr(paper_psrf, "paper_predictor", build)
+    job = dict(method=method, device="cpu", cpu_threads=torch.get_num_threads(),
+               dataset="PaviaU", seed=10, eval_seed=1234, cases=2, data_root="unused",
+               manifest=str(manifest), checkpoint=str(checkpoint), resume=True,
+               result_dir=str(tmp_path / "results"), worker_rows=str(tmp_path / "rows.json"))
+    sweep.worker(job)
+    assert calls == [(a, seed) for a in STRENGTHS for seed in (1234, 10410)]
+    calls.clear()
+    (tmp_path / "results/strength_0.50.json").unlink()
+    sweep.worker(job)
+    assert calls == [(0.5, 1234), (0.5, 10410)]
+    rows = json.loads((tmp_path / "rows.json").read_text())
+    assert sorted(row["strength"] for row in rows) == list(STRENGTHS)
+    assert all(row["status"] == "ok" and row["method"] == method for row in rows)
