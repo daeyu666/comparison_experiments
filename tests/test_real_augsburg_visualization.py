@@ -80,3 +80,23 @@ def test_wrong_full_scene_result_is_rejected(tmp_path):
     np.save(file, np.zeros((300, 360, 242), dtype=np.float16))
     with pytest.raises(ValueError, match="Expected heldout"):
         batch.reconstruction_rgb(file, (144, 144, 242), (43, 28, 10))
+
+
+def test_psrf_epoch_only_uses_matching_test_results(tmp_path):
+    cache = fixture(tmp_path)
+    root = tmp_path / "results"
+    folder = root / "PSRF-HIFTool/epoch_25"
+    folder.mkdir(parents=True)
+    np.save(folder / "fused_hsi.npy", np.zeros((144, 144, 242), dtype=np.float16))
+    metadata = folder / "protocol.json"
+    output = tmp_path / "figures"
+    argv = ["--epoch", "25", "--results_root", str(root), "--output_dir", str(output),
+            "--wald_root", str(cache)]
+    metadata.write_text('{"checkpoint_epoch": 20}')
+    assert batch.main(argv + ["--dry_run"]) == 1
+    metadata.write_text('{"checkpoint_epoch": 25}')
+    assert batch.main(argv) == 0
+    report = json.loads((output / "epoch_25/visualization_provenance.json").read_text())
+    assert report["psrf_epoch"] == 25 and len(report["results"]) == 1
+    assert report["results"][0]["variant"] == "epoch_25"
+    assert not (output / "Augsburg2_all_methods_RGB.png").exists()

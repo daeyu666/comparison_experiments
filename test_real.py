@@ -14,7 +14,7 @@ import tempfile
 
 from emr_configuration import validate_hidden_channels
 from experiment_protocol import (
-    real_method_folder,
+    PSRF_HIF, real_epoch_variant, real_method_folder,
     REAL_CHECKPOINT_FAMILY, REAL_CLASSICAL_METHODS, REAL_METHODS, REAL_NATIVE_INFERENCE,
     REAL_QNR_MIN_VALID_FRACTION, REAL_QNR_SUPPORT_FRACTION, REAL_QNR_WINDOW_HR,
     REAL_SPLIT_PROTOCOL, REAL_TEST_BBOX_10M,
@@ -103,8 +103,9 @@ def _path(value):
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--model", nargs="+", default=["all"], help="One or more model names, or all")
+    p.add_argument("--model", nargs="+", help="One or more model names, or all")
     p.add_argument("--device", default="cuda:0")
+    p.add_argument("--epoch", type=int, help="Use a numbered real PSRF-HIFTool checkpoint")
     p.add_argument("--checkpoint", type=_path, help="Explicit real Wald checkpoint for one neural model")
     p.add_argument("--checkpoint_root", action="append", type=_path, default=[],
                    help="Extra local repo, comparison or checkpoint folder; repeat for separate disks")
@@ -119,6 +120,8 @@ def parse_args(argv=None):
     p.add_argument("--rerun", action="store_true", help="Rerun selected jobs even if summary.csv says ok")
     p.add_argument("--dry_run", action="store_true")
     args = p.parse_args(argv)
+    if args.model is None:
+        args.model = [PSRF_HIF] if args.epoch is not None else ["all"]
     if "all" in args.model:
         if args.model != ["all"]:
             p.error("Use all by itself, or list specific methods")
@@ -127,6 +130,11 @@ def parse_args(argv=None):
         args.model = tuple(dict.fromkeys(resolve_model(name).canonical for name in args.model))
     if any(name not in REAL_METHODS for name in args.model):
         p.error("Select one of the Augsburg methods listed in the README")
+    if args.epoch is not None:
+        if args.epoch < 1 or args.model != (PSRF_HIF,):
+            p.error("--epoch requires a positive epoch and PSRF-HIFTool alone")
+        if args.checkpoint or args.allow_last:
+            p.error("--epoch cannot be combined with --checkpoint or --allow_last")
     if args.width is not None and "EMR-Diff" not in args.model:
         p.error("Base width only applies to EMR-Diff")
     if args.checkpoint and (len(args.model) != 1 or args.model[0] in REAL_CLASSICAL_METHODS):
@@ -138,6 +146,17 @@ def parse_args(argv=None):
 def plan(args):
     jobs, missing = [], []
     roots = [ROOT, *args.checkpoint_root]
+    if args.epoch is not None:
+        variant = real_epoch_variant(args.epoch)
+        filename = f"{variant}.pth.tar"
+        paths = {(directory / filename).resolve() for root in roots
+                 for directory in method_checkpoint_dirs(root, PSRF_HIF)
+                 if (directory / filename).is_file()}
+        if not paths:
+            raise FileNotFoundError(f"No PSRF-HIFTool {filename} in {REAL_CHECKPOINT_FAMILY} under {roots}")
+        if len(paths) > 1:
+            raise ValueError(f"Ambiguous {filename}: {sorted(paths)}")
+        return [Job(PSRF_HIF, paths.pop(), variant)], []
     for method in args.model:
         if method in REAL_CLASSICAL_METHODS:
             jobs.append(Job(method, None, "solver"))
@@ -206,6 +225,8 @@ def run_job(job, args, dest):
         subprocess.run(cmd, cwd=ROOT, check=True)
         metrics = normalize_outputs(staging, not args.no_geotiff)
         metadata = json.loads((staging / "protocol.json").read_text(encoding="utf-8"))
+        if args.epoch is not None and metadata.get("checkpoint_epoch") != args.epoch:
+            raise ValueError(f"Checkpoint epoch differs from requested epoch {args.epoch}")
         if metadata.get("inference_mode") != REAL_NATIVE_INFERENCE:
             raise ValueError("Native inference did not report one reconstruction of the full ROI")
         if args.reference:
@@ -272,7 +293,7 @@ def main(argv=None):
     for method in missing:
         completed = [
             variant for (name, variant), row in rows.items()
-            if name == method and row.get("status") == "ok"
+            if name == method and row.get("status") == "ok" and not variant.startswith("epoch_")
             and (method != "EMR-Diff" or args.width is None
                  or variant.split("_", 1)[0] == f"base{args.width}")
         ]

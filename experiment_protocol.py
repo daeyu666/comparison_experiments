@@ -763,6 +763,12 @@ REAL_QNR_SUPPORT_FRACTION = 0.01
 REAL_CHECKPOINT_FAMILY = "augsburg2_wald_center_holdout"
 
 
+def real_epoch_variant(epoch: int) -> str:
+    if epoch < 1:
+        raise ValueError("Expected a positive, one-based epoch")
+    return f"epoch_{epoch}"
+
+
 def real_method_folder(adapter: ModelAdapter) -> str:
     # hiftool_b8 is a synthetic x4 experiment, separate from the native x3 run.
     return PSRF_HIF if adapter.canonical == PSRF_HIF else adapter.folder

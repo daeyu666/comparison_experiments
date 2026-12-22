@@ -210,3 +210,21 @@ def test_psrf_wald_mask_and_sampling():
         model.eval()
         pred = model(torch.rand(1, 242, 16, 16), torch.rand(1, 4, 48, 48))
         assert pred.shape == (1, 242, 48, 48) and torch.isfinite(pred).all()
+
+
+def test_psrf_epoch_isolated_from_best(tmp_path, monkeypatch):
+    monkeypatch.setattr(batch, "ROOT", tmp_path)
+    method = protocol.PSRF_HIF
+    best = weight(tmp_path, method, REAL_CHECKPOINT_FAMILY, "best.pth.tar")
+    numbered = weight(tmp_path, method, REAL_CHECKPOINT_FAMILY, "epoch_25.pth.tar")
+    assert batch.plan(batch.parse_args(["--model", method]))[0] == [batch.Job(method, best, "default")]
+    args = batch.parse_args(["--epoch", "25", "--dry_run"])
+    jobs, missing = batch.plan(args)
+    assert not missing and jobs == [batch.Job(method, numbered, "epoch_25")]
+    for reference in (False, True):
+        cmd = batch.command(jobs[0], args, tmp_path / "out", reference=reference)
+        assert cmd[cmd.index("--checkpoint") + 1] == str(numbered)
+    with pytest.raises(FileNotFoundError):
+        batch.plan(batch.parse_args(["--epoch", "30"]))
+    with pytest.raises(SystemExit):
+        batch.parse_args(["--epoch", "25", "--allow_last"])

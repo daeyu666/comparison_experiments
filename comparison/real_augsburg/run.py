@@ -30,7 +30,7 @@ from experiment_protocol import (
     REAL_QNR_MIN_VALID_FRACTION, REAL_QNR_SUPPORT_FRACTION, REAL_QNR_WINDOW_HR,
     REAL_SAVE_INTERVAL, REAL_SEED,
     REAL_TRAIN_PATCH, REAL_TRAIN_STRIDE, REAL_WEIGHT_DECAY,
-    real_checkpoint_dir, real_log_dir, real_output_dir, resolve_model, resolve_real_data_paths,
+    real_checkpoint_dir, real_epoch_variant, real_log_dir, real_output_dir, resolve_model, resolve_real_data_paths,
 )
 
 
@@ -194,6 +194,8 @@ def train(args, cache, adapter):
                      "model": model.state_dict(), "optimizer": optimizer.state_dict(), "rng": snapshot_rng(device)}
             if improved:
                 save_state(state, paths / "best.pth.tar")
+            if args.model == PSRF_HIF and epoch % args.save_interval == 0:
+                save_state(state, paths / f"{real_epoch_variant(epoch)}.pth.tar")
             save_state(state, paths / "last.pth.tar")
 
 

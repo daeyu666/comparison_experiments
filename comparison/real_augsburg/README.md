@@ -42,6 +42,21 @@ EMR-Diff 的默认宽度 64 保存 `best.pth.tar`，128 保存 `best_base128.pth
   完整中心 ROI 求解；求解器的输入按原接口约束为非负，QNR 仍使用相同的观测
   和 train-only 标定。两者不估计几何形变。
 
+## PSRF-HIFTool 按轮次测试和出图
+
+```bash
+python train_real.py --model PSRF-HIFTool --device cuda:0
+python test_real.py --model PSRF-HIFTool --epoch 50 --device cuda:0
+python visualize_real_augsburg.py --methods PSRF-HIFTool --epoch 50
+```
+
+每 5 轮在原权重目录保留一份完整快照，如 `epoch_50.pth.tar`，并继续维护
+`best.pth.tar` 和 `last.pth.tar`。旧训练没有保存的轮次无法补回。
+测试按轮次在 `outputs/augsburg2_wald_center_holdout/PSRF-HIFTool/epoch_50/`
+写入结果，在汇总表中单独记录。已有成功结果可用 `--rerun` 重测。
+出图只读该轮的测试结果，默认写入 `outputs/augsburg2_wald_center_holdout/visualization_all/epoch_50/`。
+指定 `--epoch` 时默认只选择 PSRF-HIFTool。省略该参数时沿用原有逻辑。
+
 ## 自动找权重，输出 QNR
 
 ```bash

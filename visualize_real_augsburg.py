@@ -12,10 +12,12 @@ import re
 import numpy as np
 from PIL import Image, ImageDraw
 
+from experiment_protocol import PSRF_HIF, REAL_CHECKPOINT_FAMILY, real_epoch_variant
+
 ROOT = Path(__file__).resolve().parent
 METHODS = ("CNMF", "HySure", "MoG-DCN", "PSRT", "ESFS", "CLSNet", "EMR-Diff",
-           "M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", "PSRF-HIFTool", "ours")
-CACHE_NAME = "augsburg2_wald_center_holdout"
+           "M2DTN", "PMI-RFCoNet", "MoE-PNP", "SA-RFM", PSRF_HIF, "ours")
+CACHE_NAME = REAL_CHECKPOINT_FAMILY
 
 
 def canonical(name):
@@ -43,7 +45,7 @@ def file_sha256(path):
     return digest.hexdigest()
 
 
-def find_cube(results_root, method):
+def find_cube(results_root, method, epoch=None):
     directories = []
     if not results_root.is_dir():
         raise FileNotFoundError(results_root)
@@ -59,6 +61,8 @@ def find_cube(results_root, method):
         raise ValueError(f"Expected one {method} folder under {results_root}; found {len(directories)}. "
                          "Use --method NAME PATH to specify its saved cube.")
     variant = "base128" if method == "EMR-Diff" else "default"
+    if epoch is not None and method == PSRF_HIF:
+        variant = real_epoch_variant(epoch)
     directory = directories[0] / variant
     standard = directory / "fused_hsi.npy"
     if standard.is_file():
@@ -122,10 +126,11 @@ def resolve_wald_root(explicit=None):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--results_root", type=Path, default=ROOT.parent / "Real_world推理结果" / CACHE_NAME)
+    p.add_argument("--results_root", type=Path)
+    p.add_argument("--epoch", type=int, help="Render saved PSRF-HIFTool test output for this epoch")
     p.add_argument("--wald_root", type=Path)
     p.add_argument("--output_dir", type=Path, default=ROOT / "outputs" / CACHE_NAME / "visualization_all")
-    p.add_argument("--methods", nargs="+", type=canonical, default=METHODS)
+    p.add_argument("--methods", nargs="+", type=canonical)
     p.add_argument("--method", nargs=2, action="append", default=[], metavar=("NAME", "FUSED_NPY"),
                    help="Override an archived cube path; repeat for different methods")
     p.add_argument("--hsi_rgb", default="43,28,10", help="Zero-based R,G,B band indices, same as the original script")
@@ -135,9 +140,21 @@ def main(argv=None):
     bands = tuple(int(x) for x in args.hsi_rgb.split(","))
     if len(bands) != 3 or any(x < 0 or x >= 242 for x in bands) or args.columns < 1:
         p.error("Require three HSI band indices in [0,241] and columns >=1")
-    results_root = args.results_root.expanduser().resolve()
+    if args.methods is None:
+        args.methods = [PSRF_HIF] if args.epoch is not None else METHODS
+    if args.epoch is not None and (args.epoch < 1 or PSRF_HIF not in args.methods):
+        p.error("--epoch requires a positive epoch and PSRF-HIFTool in --methods")
+    results_root = (args.results_root or ROOT.parent / "Real_world推理结果" / CACHE_NAME).expanduser().resolve()
+    psrf_root = results_root
+    if args.epoch is not None:
+        args.output_dir = args.output_dir / real_epoch_variant(args.epoch)
+        if args.results_root is None:
+            psrf_root = ROOT / "outputs" / CACHE_NAME
     output = args.output_dir.expanduser().resolve()
-    if output == results_root or results_root in output.parents:
+    local_root = (ROOT / "outputs" / CACHE_NAME).resolve()
+    local_epoch_output = (args.epoch is not None and results_root == local_root and
+                          output == local_root / "visualization_all" / real_epoch_variant(args.epoch))
+    if output == results_root or (results_root in output.parents and not local_epoch_output):
         p.error("Keep --output_dir outside the archived --results_root")
     overrides = {}
     for name, value in args.method:
@@ -145,6 +162,8 @@ def main(argv=None):
         if name in overrides:
             p.error(f"Duplicate --method {name}")
         overrides[name] = Path(value).expanduser().resolve()
+    if args.epoch is not None and PSRF_HIF in overrides:
+        p.error("--epoch selects the PSRF result directly, remove --method PSRF-HIFTool")
     selected = list(dict.fromkeys(args.methods))
     if set(overrides) - set(selected):
         p.error("Each --method override must also be in the selected --methods")
@@ -152,7 +171,15 @@ def main(argv=None):
     for name in selected:
         variant = "base128" if name == "EMR-Diff" else "default"
         try:
-            path, variant = ((overrides[name], variant) if name in overrides else find_cube(results_root, name))
+            if name in overrides:
+                path = overrides[name]
+            elif name == PSRF_HIF and args.epoch is not None:
+                path, variant = find_cube(psrf_root, name, args.epoch)
+                protocol = json.loads((path.parent / "protocol.json").read_text(encoding="utf-8"))
+                if protocol.get("checkpoint_epoch") != args.epoch:
+                    raise ValueError(f"PSRF result does not match epoch {args.epoch}")
+            else:
+                path, variant = find_cube(results_root, name)
             if not path.is_file():
                 raise FileNotFoundError(path)
             print(f"PLAN {name}/{variant}: {path}", flush=True)
@@ -209,6 +236,7 @@ def main(argv=None):
     provenance = dict(protocol_id=roi["protocol_id"], source_region=roi["source_region"],
                       bbox_10m=roi["test_bbox_10m"], bbox_30m=roi["test_bbox_30m"],
                       results_root=str(results_root), wald_root=str(wald),
+                      psrf_epoch=args.epoch, psrf_results_root=str(psrf_root),
                       original_msi_sha256=file_sha256(msi_path), hsi_rgb_indices_0based=list(bands),
                       reconstruction_shared_percentiles=[1, 99],
                       shared_bounds=None if bounds is None else bounds.tolist(),
