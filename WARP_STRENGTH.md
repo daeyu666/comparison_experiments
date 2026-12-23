@@ -7,7 +7,7 @@ python test_warp_strength.py --device cuda:0 --resume
 ```
 
 默认仅测试 PaviaU 的完整正式测试集，以及 M2DTN、PMI-RFCoNet、
-MoE-PNP、SA-RFM、UAFL、PSRF-HIFTool、ours。PSRF-HIFTool 默认使用下文的主表 10×10 协议，其余方法沿用共享观测协议。每个方法只读取一组混合训练权重，
+MoE-PNP、SA-RFM、UAFL、PSRF-HIFTool、ours。PSRF-HIFTool 和 ours 默认使用下文的主表 10×10 协议，其余方法沿用共享观测协议。每个方法只读取一组混合训练权重，
 五档测试不重新训练。共同父目录的归档路径沿用可视化脚本：
 `模型权重/<方法>-checkpoints/hsi_warp_final/<数据集>/best.pth.tar`。
 ours 沿用 `S2Diff-MH-checkpoints`（也接受 `ours-checkpoints`）及
@@ -21,7 +21,7 @@ ours 沿用 `S2Diff-MH-checkpoints`（也接受 `ours-checkpoints`）及
 | 0.75 | 3 | 1.5° | 3 |
 | 1.00 | 4 | 2° | 4 |
 
-## 共享观测协议（PSRF 需显式加 --psrf_protocol paired）
+## 共享观测协议（PSRF 和 Ours 可分别用 --psrf_protocol paired 和 --ours_protocol paired 选用）
 
 dx、dy 和角度在相应正负范围随机采样；局部形变为零均值 5×5 控制网格
 生成的三次 B 样条场，幅度从 [0,上限] 提议，筛选局部最小 Jacobian ≥0.5
@@ -85,7 +85,7 @@ python test_warp_strength.py --datasets PaviaU --methods PSRF-HIFTool --device c
 - 1 档使用主表的 10001–10010 共 10 个几何种子，每个种子每块 10 个 case，对应 FINAL_WARP_MEAN_STD。
 - 0.25、0.50、0.75 档缩放 1 档已接受的平移、角度和局部场，每块各 100 次。所有非零档使用主表重建种子，先平均每块的 case，再平均测试块，最后计算 10 个种子均值的平均值与样本标准差（ddof=1）。
 - CSV 的 cases_per_patch 是每块总次数（1 或 100），--cases 固定为每个种子 10 次。端点详细记录在 results/<数据集>/PSRF-HIFTool/main_table_10x10/summary.json。--resume 按种子续跑，不复用原来的 10 次结果。
-- 其他方法默认仍为每块 10 次，不可声称七个方法共用逐例相同的观测。需要旧版共享观测时用 `--psrf_protocol paired --output_dir outputs/warp_strength_paired`。
+- 除 PSRF 和 Ours 外的五个方法默认仍为每块 10 次，不可声称七个方法共用逐例相同的观测。需要旧版共享观测时用 `--psrf_protocol paired --ours_protocol paired --output_dir outputs/warp_strength_paired`。
 
 ### 指定 PSRF-HIFTool 的 mixed 轮次
 
@@ -108,6 +108,13 @@ python test_warp_strength.py \
   --device cuda:0 \
   --output_dir outputs/warp_strength
 ```
+
+默认 `--ours_protocol main_table`。请使用带有 test_multiseed_deformation.py 的 S2Diff-MH，保持数据、权重、模型参数和运行环境与主表一致。
+使用 S2Diff-MH 主表的数据加载器、物理退化算子和两条推理路径。
+
+- 0 档对应 mixed 测试的 FINAL_REGISTERED，沿用适配后的扩散模型和 Refiner，跳过几何估计，每块一次，标准差留空。
+- 非零档都运行 CDRDI。1 档对应 FINAL_WARP_MEAN_STD。中间三档缩放同一批主表形变，使用与 PSRF 相同的 10×10 种子、case 和统计方式。
+- 主表端点记录在 `outputs/warp_strength/results/<数据集>/ours/main_table_10x10/summary.json`。旧版 10 次缓存不会被主表模式复用。
 
 无需额外 JSON 配置。只读取 Ours 的 geometry、diffusion、refiner，其他方法的权重无需存在。
 在 `模型权重/S2Diff-MH-checkpoints/hsi_warp_final/<数据集>/`（也接受 `ours-checkpoints`）中，

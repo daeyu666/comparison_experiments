@@ -138,7 +138,7 @@ def worker(job):
     torch.set_num_threads(job["cpu_threads"])
     torch.manual_seed(job["seed"])
     if job.get("main_table"):
-        from psrf_strength import run
+        from main_table_strength import run
         return run(job, STRENGTHS, write_json)
     manifest = json.loads(Path(job["manifest"]).read_text(encoding="utf-8"))
     srf = np.asarray(manifest["srf"], dtype=np.float32)
@@ -256,11 +256,18 @@ def save_csv(path, rows):
     temporary.replace(path)
 
 
+def use_main_table(args, method):
+    return ((method == PSRF_HIF and args.psrf_protocol == "main_table") or
+            (method == "ours" and args.ours_protocol == "main_table"))
+
+
 def parser(argv):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--datasets", nargs="+", choices=DATASETS, default=("PaviaU",))
     p.add_argument("--methods", nargs="+", choices=METHODS)
     p.add_argument("--epoch", type=int, help="One-based PSRF-HIFTool mixed epoch (default: best)")
+    p.add_argument("--ours_protocol", choices=("main_table", "paired"), default="main_table",
+                   help="GeoPhyDiff only: mixed table 10x10 (default) or shared legacy sweep")
     p.add_argument("--psrf_protocol", choices=("main_table", "paired"), default="main_table",
                    help="PSRF only: mixed table 10x10 (default) or shared legacy sweep")
     p.add_argument("--weights_root", type=Path, default=ROOT.parent / "模型权重")
@@ -287,8 +294,8 @@ def parser(argv):
         args.output_dir = args.output_dir / f"epoch_{args.epoch}"
     elif args.methods is None:
         args.methods = METHODS
-    if PSRF_HIF in args.methods and args.psrf_protocol == "main_table" and args.cases != 10:
-        p.error("PSRF main_table requires --cases 10 per geometry seed")
+    if args.cases != 10 and any(use_main_table(args, m) for m in args.methods):
+        p.error("main_table requires --cases 10 per geometry seed")
     if min(args.cases, args.cpu_threads) < 1 or min(args.seed, args.eval_seed) < 0:
         p.error("cases/threads must be positive; seeds nonnegative")
     return args
@@ -343,8 +350,9 @@ def main(argv=None):
                        cases=args.cases, seed=args.seed, eval_seed=args.eval_seed, cpu_threads=args.cpu_threads,
                        resume=args.resume, training_srf=srfs.get(f"{method}:{dataset}"),
                        ours_config=ours.get(dataset, {}).get("unregistered", {}))
-            job["main_table"] = method == PSRF_HIF and args.psrf_protocol == "main_table"
-            job["protocol"] = "psrf-main-table-paired-10x10-v1" if job["main_table"] else PROTOCOL
+            job["main_table"] = use_main_table(args, method)
+            prefix = "ours" if method == "ours" else "psrf"
+            job["protocol"] = f"{prefix}-main-table-paired-10x10-v1" if job["main_table"] else PROTOCOL
             if method == "ours" and args.diffusion_output is not None:
                 job["diffusion_output"] = args.diffusion_output
             error = None
@@ -352,6 +360,8 @@ def main(argv=None):
                 if method == "ours":
                     if not (args.s2diff_root / "test_fixed_deformation.py").is_file():
                         raise FileNotFoundError(f"Update S2Diff-MH checkout: {args.s2diff_root}")
+                    if job["main_table"] and not (args.s2diff_root / "test_multiseed_deformation.py").is_file():
+                        raise FileNotFoundError(f"Missing S2Diff-MH main-table evaluator in {args.s2diff_root}")
                     paths, _, _ = ours_paths(job)
                     job["planned_weights"] = {role: str(path) for role, path in paths.items()}
                 elif args.epoch is not None:

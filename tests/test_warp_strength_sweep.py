@@ -186,3 +186,74 @@ def test_psrf_endpoints_match_mixed_main_table(monkeypatch, tmp_path):
     checkpoint.write_bytes(b"changed")
     with pytest.raises(ValueError, match="mismatch"):
         sweep.worker(job)
+
+
+def test_ours_main_table_registered_bypass_and_warp(monkeypatch, tmp_path):
+    import json
+    import sys
+    import pytest
+    import multiseed_deformation_protocol as protocol
+    import test_warp_strength as sweep
+
+    flags = sweep.parser(["--methods", "ours"])
+    assert sweep.use_main_table(flags, "ours")
+    assert not sweep.use_main_table(sweep.parser(["--ours_protocol", "paired"]), "ours")
+    with pytest.raises(SystemExit):
+        sweep.parser(["--methods", "ours", "--cases", "2"])
+    weights = tmp_path / "S2Diff-MH-checkpoints/hsi_warp_final/PaviaU"
+    weights.mkdir(parents=True)
+    for name in ("geometry", "diffusion", "refiner_terminal_correction"):
+        torch.save({"extra": {"dataset": "PaviaU", "diffusion_output": "terminal_correction"}},
+                   weights / (name + ".pth"))
+    torch.set_num_threads(1)
+    data = [dict(gt=torch.rand(3, 32, 32), hr_msi=torch.rand(2, 32, 32))]
+    calls = []
+
+    def predict(lr, msi):
+        calls.append("warp")
+        return lr + torch.rand_like(lr) * 0.01
+
+    def registered(lr, msi):
+        calls.append("registered")
+        return lr * 0.95
+
+    def build(args, info, process, device, *, include_registered):
+        assert include_registered and args.diffusion_output == "terminal_correction"
+        assert args.refiner_checkpoint.endswith("refiner_terminal_correction.pth")
+        return predict, registered, {"model_args": vars(args)}
+
+    def parse(argv):
+        values = dict(zip(argv[::2], argv[1::2]))
+        return SimpleNamespace(dataset="PaviaU", data_root="unused", seed=10, eval_seed=1234,
+            cases=10, geometry_seeds=list(protocol.DEFAULT_GEOMETRY_SEEDS), device="cpu",
+            mtf_nyquist=0.2, psf_truncate=3., diffusion_output=values["--diffusion_output"],
+            refiner_checkpoint=values["--refiner_checkpoint"])
+
+    def degrade(x):
+        return x * 0.9
+
+    pipeline = SimpleNamespace(_resolve_dataset_checkpoints=lambda a: a, set_seed=torch.manual_seed,
+        _config=lambda a: a, build_loaders=lambda cfg: (None, SimpleNamespace(dataset=data), {}),
+        build_progressive_process=lambda cfg: SimpleNamespace(operator=SimpleNamespace(degrade=degrade)))
+    suite = SimpleNamespace(__file__=str(tmp_path / "test_multiseed_deformation.py"), pipeline=pipeline,
+                            parse_args=parse, build_predictor=build)
+    monkeypatch.setitem(sys.modules, "test_multiseed_deformation", suite)
+    ref = protocol.run_multiseed_suite(data, predict, degrade, predict_registered=registered,
+                                       device="cpu", output_dir=tmp_path / "table", metadata={})
+    calls.clear()
+    job = dict(method="ours", group="unregistered", main_table=True, protocol="ours-main-table-paired-10x10-v1",
+               s2diff_root=str(tmp_path), weights_root=str(tmp_path), device="cpu", cpu_threads=1,
+               seed=10, dataset="PaviaU", eval_seed=1234, cases=10, data_root="unused",
+               diffusion_output="terminal_correction", resume=True, result_dir=str(tmp_path / "curve"),
+               worker_rows=str(tmp_path / "rows.json"))
+    sweep.worker(job)
+    assert calls == ["registered"] + ["warp"] * 400
+    rows = json.loads((tmp_path / "rows.json").read_text())
+    assert [r["strength"] for r in rows] == list(STRENGTHS)
+    for k in sweep.METRICS:
+        assert rows[0][k] == ref["Registered"][k]
+        assert rows[-1][k] == ref["Warp"]["mean"][k]
+        assert rows[-1][k+"_std"] == ref["Warp"]["std"][k]
+    calls.clear()
+    sweep.worker(job)
+    assert calls == []
