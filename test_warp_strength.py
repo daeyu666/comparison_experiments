@@ -137,6 +137,9 @@ def worker(job):
 
     torch.set_num_threads(job["cpu_threads"])
     torch.manual_seed(job["seed"])
+    if job.get("main_table"):
+        from psrf_strength import run
+        return run(job, STRENGTHS, write_json)
     manifest = json.loads(Path(job["manifest"]).read_text(encoding="utf-8"))
     srf = np.asarray(manifest["srf"], dtype=np.float32)
     device = torch.device(job["device"])
@@ -258,6 +261,8 @@ def parser(argv):
     p.add_argument("--datasets", nargs="+", choices=DATASETS, default=("PaviaU",))
     p.add_argument("--methods", nargs="+", choices=METHODS)
     p.add_argument("--epoch", type=int, help="One-based PSRF-HIFTool mixed epoch (default: best)")
+    p.add_argument("--psrf_protocol", choices=("main_table", "paired"), default="main_table",
+                   help="PSRF only: mixed table 10x10 (default) or shared legacy sweep")
     p.add_argument("--weights_root", type=Path, default=ROOT.parent / "模型权重")
     p.add_argument("--s2diff_root", type=Path, default=ROOT.parent / "S2Diff-MH")
     p.add_argument("--data_root", type=Path)
@@ -282,6 +287,8 @@ def parser(argv):
         args.output_dir = args.output_dir / f"epoch_{args.epoch}"
     elif args.methods is None:
         args.methods = METHODS
+    if PSRF_HIF in args.methods and args.psrf_protocol == "main_table" and args.cases != 10:
+        p.error("PSRF main_table requires --cases 10 per geometry seed")
     if min(args.cases, args.cpu_threads) < 1 or min(args.seed, args.eval_seed) < 0:
         p.error("cases/threads must be positive; seeds nonnegative")
     return args
@@ -336,6 +343,8 @@ def main(argv=None):
                        cases=args.cases, seed=args.seed, eval_seed=args.eval_seed, cpu_threads=args.cpu_threads,
                        resume=args.resume, training_srf=srfs.get(f"{method}:{dataset}"),
                        ours_config=ours.get(dataset, {}).get("unregistered", {}))
+            job["main_table"] = method == PSRF_HIF and args.psrf_protocol == "main_table"
+            job["protocol"] = "psrf-main-table-paired-10x10-v1" if job["main_table"] else PROTOCOL
             if method == "ours" and args.diffusion_output is not None:
                 job["diffusion_output"] = args.diffusion_output
             error = None
@@ -355,7 +364,7 @@ def main(argv=None):
                                                           None, checkpoints.get(f"{method}:{dataset}")))
             except (FileNotFoundError, ValueError) as exc:
                 error = str(exc)
-            print(f"PLAN {dataset}/{method}: {error or job.get('checkpoint', 'ours mixed checkpoints')}", flush=True)
+            print(f"PLAN {dataset}/{method} {job['protocol']}: {error or job.get('checkpoint', 'ours mixed checkpoints')}", flush=True)
             jobs.append((job, error))
     if args.dry_run:
         return int(any(error for _, error in jobs))
@@ -376,12 +385,13 @@ def main(argv=None):
             temp, manifest, input_error = Path(tmp), None, None
             for job, initial_error in [pair for pair in jobs if pair[0]["dataset"] == dataset]:
                 error, worker_rows = initial_error, []
-                if not error and manifest is None and input_error is None:
+                if not job["main_table"] and not error and manifest is None and input_error is None:
                     try:
                         manifest = prepare_inputs(job, temp / "inputs")
                     except Exception as exc:
                         input_error = f"{type(exc).__name__}: {exc}"
-                error = error or input_error
+                if not job["main_table"]:
+                    error = error or input_error
                 if not error:
                     job.update(manifest=str(temp / "inputs/manifest.json"),
                                result_dir=str(args.output_dir / "results" / dataset / job["method"]),
@@ -403,7 +413,7 @@ def main(argv=None):
                 for alpha in STRENGTHS:
                     row = available.get(alpha) or dict(dataset=dataset, method=job["method"], strength=alpha,
                         translation_max_hr_px=4*alpha, rotation_max_deg=2*alpha, local_max_hr_px=4*alpha,
-                        status="failed", protocol=PROTOCOL, error=error or "Missing strength result")
+                        status="failed", protocol=job["protocol"], error=error or "Missing strength result")
                     rows[(dataset, job["method"], alpha)] = row
                 save_csv(csv_path, rows)
                 failed |= bool(error) or len(available) != len(STRENGTHS)

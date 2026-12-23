@@ -7,7 +7,7 @@ python test_warp_strength.py --device cuda:0 --resume
 ```
 
 默认仅测试 PaviaU 的完整正式测试集，以及 M2DTN、PMI-RFCoNet、
-MoE-PNP、SA-RFM、UAFL、PSRF-HIFTool、ours。每个方法只读取一组混合训练权重，
+MoE-PNP、SA-RFM、UAFL、PSRF-HIFTool、ours。PSRF-HIFTool 默认使用下文的主表 10×10 协议，其余方法沿用共享观测协议。每个方法只读取一组混合训练权重，
 五档测试不重新训练。共同父目录的归档路径沿用可视化脚本：
 `模型权重/<方法>-checkpoints/hsi_warp_final/<数据集>/best.pth.tar`。
 ours 沿用 `S2Diff-MH-checkpoints`（也接受 `ours-checkpoints`）及
@@ -20,6 +20,8 @@ ours 沿用 `S2Diff-MH-checkpoints`（也接受 `ours-checkpoints`）及
 | 0.50 | 2 | 1° | 2 |
 | 0.75 | 3 | 1.5° | 3 |
 | 1.00 | 4 | 2° | 4 |
+
+## 共享观测协议（PSRF 需显式加 --psrf_protocol paired）
 
 dx、dy 和角度在相应正负范围随机采样；局部形变为零均值 5×5 控制网格
 生成的三次 B 样条场，幅度从 [0,上限] 提议，筛选局部最小 Jacobian ≥0.5
@@ -75,8 +77,15 @@ python test_warp_strength.py --datasets PaviaU --methods PSRF-HIFTool --device c
 同时测 CAVE 时改用 `--datasets PaviaU CAVE`。优先读取
 `comparison/PSRF-HIFTool/hiftool_b8/checkpoints/hsi_warp_final/<数据集>/best.pth.tar`，
 也支持 `--weights_root` 下的 `hiftool_b8/checkpoints/hsi_warp_final/<数据集>/best.pth.tar`。
-五档都用同一份 mixed 权重（宽度 64、linear、8 步），每个测试块整块推理。使用 `--resume` 时，若其他设置一致，旧的分块结果自动重算。
-同一测试块和 case 的五档共享重建随机种子。0 档使用配准观测，仍加载 mixed 权重。
+五档都用同一份 mixed 权重（宽度 64、linear、8 步），每个测试块整块推理。
+默认 `--psrf_protocol main_table`，与 `test.py --model PSRF-HIFTool --mode mixed` 使用同一模型构建器和主表评估函数。
+比较时须保持 checkpoint、数据、设备、软件环境、seed 和 eval_seed 一致。
+
+- 0 档直接对 GT 执行 P0，每块仅重建一次（case 0），对应 FINAL_REGISTERED，标准差留空。
+- 1 档使用主表的 10001–10010 共 10 个几何种子，每个种子每块 10 个 case，对应 FINAL_WARP_MEAN_STD。
+- 0.25、0.50、0.75 档缩放 1 档已接受的平移、角度和局部场，每块各 100 次。所有非零档使用主表重建种子，先平均每块的 case，再平均测试块，最后计算 10 个种子均值的平均值与样本标准差（ddof=1）。
+- CSV 的 cases_per_patch 是每块总次数（1 或 100），--cases 固定为每个种子 10 次。端点详细记录在 results/<数据集>/PSRF-HIFTool/main_table_10x10/summary.json。--resume 按种子续跑，不复用原来的 10 次结果。
+- 其他方法默认仍为每块 10 次，不可声称七个方法共用逐例相同的观测。需要旧版共享观测时用 `--psrf_protocol paired --output_dir outputs/warp_strength_paired`。
 
 ### 指定 PSRF-HIFTool 的 mixed 轮次
 

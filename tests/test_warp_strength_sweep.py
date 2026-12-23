@@ -132,3 +132,57 @@ def test_psrf_epoch_selection_and_isolation(tmp_path, monkeypatch):
         sweep.parser(["--epoch", "0"])
     with pytest.raises(SystemExit):
         sweep.parser(["--epoch", "5", "--methods", "ours"])
+
+
+def test_psrf_endpoints_match_mixed_main_table(monkeypatch, tmp_path):
+    import json
+    import pytest
+    import test_multiseed_deformation as table
+    import test_warp_strength as sweep
+
+    method = "PSRF-HIFTool"
+    assert sweep.parser([]).psrf_protocol == "main_table"
+    with pytest.raises(SystemExit):
+        sweep.parser(["--methods", method, "--cases", "1"])
+    checkpoint = tmp_path / "mixed.pt"
+    checkpoint.write_bytes(b"test")
+    calls = []
+
+    def build(args):
+        assert args.mode == "mixed" and args.training_batch == 8
+        assert args.psrf_schedule == "linear" and args.psrf_width == 64
+        data = [dict(gt=torch.rand(3, 32, 32), hr_msi=torch.rand(2, 32, 32))]
+        def predict(lr, msi):
+            calls.append(torch.initial_seed())
+            return lr + 0.02 * torch.randn_like(lr)
+        return data, predict, lambda x: x * 0.9, "cpu", dict(inference_mode="full_scene", checkpoint_epoch=4)
+
+    monkeypatch.setitem(table.MODEL_BUILDERS, method, build)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    torch.set_num_threads(1)
+    ref = table.main(["--model", method, "--dataset", "PaviaU", "--device", "cpu",
+                      "--checkpoint", str(checkpoint), "--output_dir", str(tmp_path / "table"),
+                      "--training_batch", "8", "--psrf_width", "64", "--psrf_schedule", "linear"])
+    assert len(calls) == 101
+    expected = calls.copy()
+    calls.clear()
+    job = dict(method=method, main_table=True, protocol="psrf-main-table-paired-10x10-v1", device="cpu", cpu_threads=1, seed=10,
+               dataset="PaviaU", eval_seed=1234, cases=10, data_root="unused", epoch=5,
+               checkpoint=str(checkpoint), resume=True, result_dir=str(tmp_path / "curve"),
+               worker_rows=str(tmp_path / "rows.json"))
+    sweep.worker(job)
+    assert calls == expected + [s for s in expected[1:] for _ in range(3)]
+    rows = json.loads((tmp_path / "rows.json").read_text())
+    assert [r["strength"] for r in rows] == list(STRENGTHS)
+    assert [r["evaluations"] for r in rows] == [1, 100, 100, 100, 100]
+    for k in sweep.METRICS:
+        assert rows[0][k] == ref["Registered"][k]
+        assert k+"_std" not in rows[0]
+        assert rows[-1][k] == ref["Warp"]["mean"][k]
+        assert rows[-1][k+"_std"] == ref["Warp"]["std"][k]
+    calls.clear()
+    sweep.worker(job)
+    assert not calls
+    checkpoint.write_bytes(b"changed")
+    with pytest.raises(ValueError, match="mismatch"):
+        sweep.worker(job)
